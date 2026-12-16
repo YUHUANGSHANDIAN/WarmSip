@@ -1,3 +1,4 @@
+import { giftPayload } from "../../shared/ai.js";
 import { randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -856,7 +857,9 @@ export class AIService {
         messages: [
           {
             role: "user",
-            content: JSON.stringify(request.payload),
+            content: JSON.stringify(request.taskId === "gift"
+              ? giftPayload(request.payload, request.consent)
+              : request.payload),
             timestamp: startedAt,
           },
         ],

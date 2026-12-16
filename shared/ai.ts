@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { recommendationRequestSchema } from "./domain.js";
 
 const text = z.string().trim();
 const timestamp = z.number().int().nonnegative();
@@ -132,6 +133,22 @@ export const aiContextPreviewSchema = z.object({
   includesPhotos: z.boolean().default(false),
 });
 export type AIContextPreview = z.infer<typeof aiContextPreviewSchema>;
+// Apply the same disclosure rules before transmission and at the provider boundary.
+export function giftPayload(input: unknown, consent: AIContextPreview) {
+  const { relation, city, scene, budget, kind, likes, allergies, diet } =
+    recommendationRequestSchema.partial().parse(input);
+  const allowed = (field: string) => consent.taskId === "gift" && consent.fields.includes(field);
+  return {
+    ...(allowed("关系") ? { relation } : {}),
+    ...(allowed("城市") ? { city } : {}),
+    ...(allowed("场景") ? { scene } : {}),
+    ...(allowed("预算") ? { budget } : {}),
+    ...(allowed("选礼模式") ? { kind } : {}),
+    ...(allowed("偏好") && likes ? { likes } : {}),
+    ...(consent.includesSensitive && allowed("过敏") && allergies ? { allergies } : {}),
+    ...(consent.includesSensitive && allowed("饮食需求") && diet ? { diet } : {}),
+  };
+}
 export const aiBudgetSchema = z.object({
   dailyUsd: z.number().nonnegative().max(10000).default(0),
   monthlyUsd: z.number().nonnegative().max(100000).default(0),

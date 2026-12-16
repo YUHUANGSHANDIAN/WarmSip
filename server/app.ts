@@ -311,7 +311,7 @@ export function createServer(
     signal: AbortSignal,
     init: RequestInit = {},
   ) => {
-    const response = await fetcher(url, { ...init, signal });
+    const response = await fetcher(url, { ...init, signal, redirect: "error" });
     if (!response.ok)
       throw new UpstreamError(
         response.status === 429 ? "RATE_LIMITED" : "UPSTREAM_UNAVAILABLE",
@@ -765,7 +765,7 @@ export function createServer(
           payload: input,
           consent: {
             taskId: "gift",
-            fields: ["关系", "城市", "场景", "预算"],
+            fields: ["关系", "城市", "场景", "预算", "选礼模式"],
             includesSensitive: false,
             includesPhotos: false,
           },

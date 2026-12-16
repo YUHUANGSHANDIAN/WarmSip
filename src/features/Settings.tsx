@@ -114,7 +114,7 @@ export function SettingsPage() {
     if (!Intl.DateTimeFormat("zh-CN", { timeZone: form.timeZone }))
       throw new Error("时区无效");
     await saveSettings({ ...form, serviceUrl });
-    setAccessToken(token);
+    setAccessToken(token, serviceUrl);
     if (announce)
       notice({ text: "设置已保存；服务访问令牌仅在本次会话内使用" });
   };
@@ -299,9 +299,11 @@ export function SettingsPage() {
           <input
             type="url"
             value={form.serviceUrl}
+            disabled={connecting}
             placeholder="https://your-service.example.com"
             onChange={(e) => {
               setCapabilities(undefined);
+              setToken("");
               setForm((f) => ({ ...f, serviceUrl: e.target.value }));
             }}
           />
@@ -314,7 +316,8 @@ export function SettingsPage() {
             type="password"
             autoComplete="off"
             value={token}
-            onChange={(e) => setToken(e.target.value)}
+            disabled={connecting}
+            onChange={(e) => { setCapabilities(undefined); setToken(e.target.value); }}
           />
         </Field>
         <div className="form-actions">
@@ -325,6 +328,7 @@ export function SettingsPage() {
             disabled={busy || connecting}
             onClick={() => {
               void run(async () => {
+                setCapabilities(undefined);
                 setConnecting(true);
                 try {
                   await save(false);
@@ -386,7 +390,7 @@ export function SettingsPage() {
           </div>
         )}
       </Form>
-      <AISettings enabled={Boolean(capabilities)} />
+      <AISettings key={capabilities ? settings.serviceUrl : "offline"} enabled={Boolean(capabilities)} />
       <section className="settings-card">
         <div className="section-heading">
           <h2>
