@@ -21,6 +21,8 @@ import {
   placeSchema,
   profileSchema,
   orderSchema,
+  recommendationSchema,
+  capsuleSchema,
   snapshot,
 } from "../../shared/domain";
 let db: WarmDatabase;
@@ -235,6 +237,80 @@ describe("portable backups", () => {
     expect(copiedPlace!.id).not.toBe(place.id);
     expect(copiedPlace!.orderId).toBe(copy!.id);
     expect((await db.places.get(place.id))!.orderId).toBe(order.id);
+  });
+  it.each(["recommendation", "capsule", "both"])(
+    "reconnects an unchanged order after a %s conflict without changing the originals",
+    async (kind) => {
+      const recommendation = recommendationSchema.parse({
+        ...newEntity(),
+        result: {
+          summary: "原推荐",
+          items: [{ name: "茶" }],
+          healthTips: [],
+          blessing: "",
+        },
+      });
+      const capsule = capsuleSchema.parse({
+        ...newEntity(),
+        title: "旧标题",
+        content: "留言",
+        openDate: "2027-01-01",
+        timeZone: "Asia/Shanghai",
+      });
+      const order = orderSchema.parse({
+        ...newEntity(),
+        title: "心意",
+        recommendationId: recommendation.id,
+        capsuleId: capsule.id,
+      });
+      await db.recommendations.add(recommendation);
+      await db.capsules.add(capsule);
+      await db.orders.add(order);
+      const bundle = await readBackup(
+        new File([await exportBackup(db)], "merge.zip"),
+      );
+      if (kind !== "capsule")
+        await db.recommendations.update(recommendation.id, { city: "杭州" });
+      if (kind !== "recommendation")
+        await db.capsules.update(capsule.id, { title: "新标题" });
+      const count = kind === "both" ? 3 : 2;
+      expect(await importBackup(bundle, db)).toEqual({
+        imported: count,
+        conflicts: count,
+        duplicates: 3 - count,
+      });
+      const copy = await db.orders.filter((row) => row.id !== order.id).first();
+      expect(copy).toBeDefined();
+      expect(await db.orders.get(order.id)).toEqual(order);
+      expect((await db.recommendations.get(copy!.recommendationId))?.city).toBe(
+        "",
+      );
+      expect((await db.capsules.get(copy!.capsuleId))?.title).toBe("旧标题");
+      expect((await db.recommendations.get(recommendation.id))?.city).toBe(
+        kind === "capsule" ? "" : "杭州",
+      );
+      expect((await db.capsules.get(capsule.id))?.title).toBe(
+        kind === "recommendation" ? "旧标题" : "新标题",
+      );
+    },
+  );
+  it("rolls back earlier tables when a later import write exceeds quota", async () => {
+    await fixture();
+    const bundle = await readBackup(
+      new File([await exportBackup(db)], "rollback.zip"),
+    );
+    const target = new WarmDatabase(`quota-${crypto.randomUUID()}`);
+    try {
+      target.places.hook("creating", () => {
+        throw new DOMException("disk full", "QuotaExceededError");
+      });
+      await expect(importBackup(bundle, target)).rejects.toMatchObject({
+        name: "QuotaExceededError",
+      });
+      for (const table of target.tables) expect(await table.count()).toBe(0);
+    } finally {
+      await target.delete();
+    }
   });
   it("skips a second legacy import even when timestamps were absent", async () => {
     const input = {

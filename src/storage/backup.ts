@@ -291,6 +291,8 @@ export async function importBackup(
       ["mapId", "maps"],
       ["placeId", "places"],
       ["orderId", "orders"],
+      ["recommendationId", "recommendations"],
+      ["capsuleId", "capsules"],
     ];
     const remapped = (original: Record<string, unknown>) => {
       const r = { ...original };
