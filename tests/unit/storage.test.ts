@@ -12,6 +12,7 @@ import {
   exportBackup,
   readBackup,
   importBackup,
+  previewBackup,
   readLegacy,
 } from "../../src/storage/backup";
 import { sha256 } from "../../src/storage/media";
@@ -194,14 +195,69 @@ describe("portable backups", () => {
       await target.delete();
     }
   });
+  it("includes capsule-only photos but keeps them out of single-map exports", async () => {
+    const { map } = await fixture();
+    const bytes = Uint8Array.from(
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aEmkAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    );
+    const id = await sha256(bytes);
+    await db.media.add({
+      id,
+      blob: new Blob([bytes], { type: "image/png" }),
+      mime: "image/png",
+      size: bytes.length,
+      createdAt: 1,
+      width: 1,
+      height: 1,
+    });
+    await db.capsules.add(
+      capsuleSchema.parse({
+        ...newEntity(),
+        title: "生日",
+        content: "一张照片",
+        openDate: "2028-01-01",
+        timeZone: "Asia/Shanghai",
+        photoIds: [id],
+      }),
+    );
+    const read = async (mapId?: string) =>
+      readBackup(new File([await exportBackup(db, mapId)], "test.zip"));
+    expect((await read(map.id)).media).toHaveLength(0);
+    const bundle = await read();
+    expect(bundle.media.map((m) => m.id)).toEqual([id]);
+    const target = new WarmDatabase(`photos-${crypto.randomUUID()}`);
+    try {
+      await expect(
+        importBackup({ ...bundle, media: [] }, target),
+      ).rejects.toThrow("照片");
+      expect(await target.profiles.count()).toBe(0);
+      await importBackup(bundle, target);
+      expect((await target.capsules.toArray())[0].photoIds).toEqual([id]);
+      expect(await target.media.count()).toBe(1);
+    } finally {
+      await target.delete();
+    }
+  });
+  it("does not offer an incomplete backup if a referenced photo is unavailable", async () => {
+    const { place } = await fixture();
+    await db.places.update(place.id, { photoIds: ["missing"] });
+    await expect(exportBackup(db)).rejects.toThrow("图片");
+  });
   it("keeps conflicting originals and reconnects imported child records", async () => {
     const { map, place } = await fixture();
     const bundle = await readBackup(
       new File([await exportBackup(db)], "backup.zip"),
     );
     await db.maps.update(map.id, { title: "本机的新名称" });
+    const preview = await previewBackup(bundle, db);
+    expect(preview).toEqual({ imported: 2, duplicates: 1, conflicts: 2 });
+    expect(await db.maps.count()).toBe(1);
+    expect(await db.places.count()).toBe(1);
     const result = await importBackup(bundle, db);
-    expect(result.conflicts).toBeGreaterThan(0);
+    expect(result).toEqual(preview);
     expect((await db.maps.get(map.id))?.title).toBe("本机的新名称");
     const copy = await db.maps.filter((m) => m.id !== map.id).first();
     expect(copy?.title).toBe("一起探索");
@@ -331,6 +387,17 @@ describe("portable backups", () => {
     await expect(importBackup(bundle, db)).rejects.toThrow("所属地图");
     expect(await db.maps.count()).toBe(before);
     expect((await db.maps.get(map.id))?.title).toBe("一起探索");
+  });
+  it("rejects ambiguous legacy IDs before committing or previewing a merge", async () => {
+    const bundle = readLegacy({
+      lg_warm_profiles_v1: [
+        { id: "same", name: "甲" },
+        { id: "same", name: "乙" },
+      ],
+    });
+    await expect(previewBackup(bundle, db)).rejects.toThrow("重复记录");
+    await expect(importBackup(bundle, db)).rejects.toThrow("重复记录");
+    expect(await db.profiles.count()).toBe(0);
   });
   it("validates legacy data rather than silently dropping corrupted records", () => {
     const legacy = readLegacy({

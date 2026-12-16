@@ -43,6 +43,7 @@ import {
   readBackup,
   exportBackup,
   importBackup,
+  previewBackup,
   tables,
   type ImportBundle,
 } from "../storage/backup";
@@ -64,7 +65,11 @@ export function SettingsPage() {
   const [form, setForm] = useState<Settings>(settings);
   const [token, setToken] = useState("");
   const [capabilities, setCapabilities] = useState<Capabilities>();
-  const [bundle, setBundle] = useState<ImportBundle>();
+  const [pendingImport, setPendingImport] = useState<{
+    bundle: ImportBundle;
+    preview: Awaited<ReturnType<typeof previewBackup>>;
+  }>();
+  const bundle = pendingImport?.bundle;
   const [confirmExport, setConfirmExport] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearText, setClearText] = useState("");
@@ -326,9 +331,10 @@ export function SettingsPage() {
                   const next = await services.checkConnection();
                   setCapabilities(next);
                   notice({
-                    text: next.ai || next.places || next.weather || next.map
-                      ? "已连接服务，能力状态如下"
-                      : "基础服务已连接；外部能力尚未配置",
+                    text:
+                      next.ai || next.places || next.weather || next.map
+                        ? "已连接服务，能力状态如下"
+                        : "基础服务已连接；外部能力尚未配置",
                   });
                 } finally {
                   setConnecting(false);
@@ -340,8 +346,7 @@ export function SettingsPage() {
           </button>
         </div>
         <p className="small-note">
-          Render Free 实例休眠后，首次连接可能需要约一分钟唤醒；最多等待
-          90 秒。
+          Render Free 实例休眠后，首次连接可能需要约一分钟唤醒；最多等待 90 秒。
         </p>
         {capabilities && (
           <div className="capabilities">
@@ -415,7 +420,11 @@ export function SettingsPage() {
                 const file = e.target.files?.[0];
                 e.target.value = "";
                 if (file)
-                  void run(async () => setBundle(await readBackup(file)));
+                  void run(async () => {
+                    const parsed = await readBackup(file);
+                    const preview = await previewBackup(parsed);
+                    setPendingImport({ bundle: parsed, preview });
+                  });
               }}
             />
           </label>
@@ -523,10 +532,12 @@ export function SettingsPage() {
           </button>
         </Modal>
       )}
-      {bundle && (
+      {bundle && pendingImport && (
         <Modal
           title="导入前，核对这份备份"
-          onClose={() => setBundle(undefined)}
+          onClose={() => {
+            if (!busy) setPendingImport(undefined);
+          }}
         >
           <Badge>
             {bundle.legacy ? "原始应用导出格式" : "WarmSip 含媒体备份"}
@@ -543,9 +554,14 @@ export function SettingsPage() {
               <strong>{bundle.media.length}</strong>
             </div>
           </div>
+          <p role="status">
+            预计新增 {pendingImport.preview.imported} 条，其中冲突副本{" "}
+            {pendingImport.preview.conflicts} 条。跳过重复{" "}
+            {pendingImport.preview.duplicates} 条。
+          </p>
           <p>
-            完全相同的记录会跳过。同 ID
-            的不同内容会作为副本导入，关联关系随副本调整。现有记录不会被覆盖。
+            同 ID
+            的不同内容会保留为副本，关联关系随副本调整。确认时会再次核对，保留本机原记录。
           </p>
           <button
             className="button primary"
@@ -553,7 +569,7 @@ export function SettingsPage() {
             onClick={() => {
               void run(async () => {
                 const result = await importBackup(bundle);
-                setBundle(undefined);
+                setPendingImport(undefined);
                 notice({
                   text: `已导入 ${result.imported} 条，跳过 ${result.duplicates} 条重复，保留 ${result.conflicts} 条冲突副本`,
                 });

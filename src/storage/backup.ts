@@ -82,15 +82,25 @@ export async function exportBackup(
     records.capsules = [];
     records.places = records.places.map((p) => ({ ...p, orderId: "" }));
   }
-  const usedMedia = new Set<string>([
-    ...records.maps.map((m) => String(m.coverId)),
-    ...records.places.flatMap((p) => p.photoIds as string[]),
-  ]);
+  const usedMedia = new Set(
+    [
+      ...records.profiles.map((p) => p.avatarId),
+      ...records.maps.map((m) => m.coverId),
+      ...records.places.flatMap((p) => p.photoIds as string[]),
+      ...records.capsules.flatMap((c) => c.photoIds as string[]),
+    ].filter(Boolean),
+  );
   media = media.filter((m) => usedMedia.has(m.id));
+  if (media.length !== usedMedia.size)
+    throw new Error(
+      "部分图片缺失，无法生成完整备份。请检查照片、头像和地图封面。",
+    );
   const files: Record<string, Uint8Array> = {};
   const metadata = [];
   for (const m of media) {
     const data = new Uint8Array(await m.blob.arrayBuffer());
+    const digest = await sha256(data);
+    if (digest !== m.id) throw new Error("图片完整性校验失败，未生成备份");
     const ext =
       m.mime === "image/png" ? "png" : m.mime === "image/jpeg" ? "jpg" : "webp";
     const path = `media/${m.id}.${ext}`;
@@ -99,7 +109,7 @@ export async function exportBackup(
       id: m.id,
       path,
       mime: m.mime,
-      sha256: await sha256(data),
+      sha256: digest,
       width: m.width,
       height: m.height,
       createdAt: m.createdAt,
@@ -129,8 +139,11 @@ export async function readBackup(file: File): Promise<ImportBundle> {
     return readLegacy(JSON.parse(await file.text()));
   let total = 0;
   let count = 0;
+  const entries = new Set<string>();
   const files = unzipSync(new Uint8Array(await file.arrayBuffer()), {
     filter: (entry) => {
+      if (entries.has(entry.name)) throw new Error("备份包含重复文件");
+      entries.add(entry.name);
       count++;
       total += entry.originalSize;
       if (
@@ -159,7 +172,11 @@ export async function readBackup(file: File): Promise<ImportBundle> {
       throw new Error("备份包含重复记录 ID");
   }
   const media: MediaAsset[] = [];
+  const mediaIds = new Set<string>();
   for (const m of meta.media) {
+    if (mediaIds.has(m.id) || !m.path.startsWith(`media/${m.id}.`))
+      throw new Error("备份图片清单重复或路径不匹配");
+    mediaIds.add(m.id);
     const data = files[m.path];
     if (!data || (await sha256(data)) !== m.sha256 || m.id !== m.sha256)
       throw new Error("图片完整性校验失败");
@@ -270,19 +287,35 @@ function comparable(value: Record<string, unknown>) {
     ),
   );
 }
-export async function importBackup(
+export function previewBackup(
   bundle: ImportBundle,
   database: WarmDatabase = db,
+) {
+  return mergeBackup(bundle, database, false);
+}
+export function importBackup(
+  bundle: ImportBundle,
+  database: WarmDatabase = db,
+) {
+  return mergeBackup(bundle, database, true);
+}
+async function mergeBackup(
+  bundle: ImportBundle,
+  database: WarmDatabase,
+  write: boolean,
 ) {
   const remap = new Map<string, string>();
   const accepted = emptyRecords();
   let duplicates = 0;
   let conflicts = 0;
-  await database.transaction("rw", database.tables, async () => {
+  await database.transaction(write ? "rw" : "r", database.tables, async () => {
     // References may form cycles (place <-> order). Allocate all conflicting IDs
     // to a fixed point before deciding which records are duplicates.
     const existing = new Map<string, Record<string, unknown>>();
     for (const table of tables) {
+      const incoming = bundle.records[table];
+      if (new Set(incoming.map((row) => row.id)).size !== incoming.length)
+        throw new Error("备份包含重复记录 ID");
       for (const record of await (database[table] as Table).toArray())
         existing.set(`${table}:${record.id}`, record);
     }
@@ -337,23 +370,34 @@ export async function importBackup(
       ...(await database.maps.toCollection().primaryKeys()),
       ...accepted.maps.map((m) => m.id),
     ]);
+    const existingMedia = new Set(
+      await database.media.toCollection().primaryKeys(),
+    );
     const knownMedia = new Set([
-      ...(await database.media.toCollection().primaryKeys()),
+      ...existingMedia,
       ...bundle.media.map((m) => m.id),
     ]);
     for (const p of accepted.places) {
       if (!knownMapIds.has(String(p.mapId)))
         throw new Error("地点缺少所属地图，未导入任何记录");
-      for (const id of p.photoIds as string[])
+    }
+    for (const row of [...accepted.places, ...accepted.capsules]) {
+      for (const id of row.photoIds as string[])
         if (!knownMedia.has(id))
           throw new Error("备份缺少照片，未导入任何记录");
     }
+    for (const p of accepted.profiles)
+      if (p.avatarId && !knownMedia.has(String(p.avatarId)))
+        throw new Error("备份缺少头像，未导入任何记录");
     for (const m of accepted.maps)
       if (m.coverId && !knownMedia.has(String(m.coverId)))
         throw new Error("备份缺少地图封面");
+    if (!write) return;
     for (const table of tables)
-      await (database[table] as Table).bulkPut(accepted[table]);
-    await database.media.bulkPut(bundle.media);
+      await (database[table] as Table).bulkAdd(accepted[table]);
+    await database.media.bulkAdd(
+      bundle.media.filter((m) => !existingMedia.has(m.id)),
+    );
     if (bundle.settings && !(await database.settings.get("app")))
       await database.settings.put(settingsSchema.parse(bundle.settings));
   });
