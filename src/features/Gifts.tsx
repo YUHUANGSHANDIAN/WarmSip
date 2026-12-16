@@ -1,3 +1,4 @@
+import { GiftDestination } from "../components/GiftDestination";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -39,6 +40,15 @@ import {
 } from "../domain";
 import { resolveLocation, localInspiration } from "../services/context";
 import { LatestRequest, services } from "../services/api";
+function CopyBlessing({value}: {value: string}) {
+  const notice = useNotice();
+  const {run} = useAction();
+  if (!value) return null;
+  return <button type="button" className="text-link" onClick={()=>void run(async()=>{
+    await navigator.clipboard.writeText(value);
+    notice({text:"祝福已复制"});
+  })}>复制祝福</button>;
+}
 export function GiftResultCard({
   result,
   city,
@@ -77,6 +87,7 @@ export function GiftResultCard({
         <Heart size={20} />
         <p>“{result.blessing}”</p>
       </div>
+      <CopyBlessing value={result.blessing} />
       {onBlessingChange && (
         <AIWritingAssistant
           source={result.blessing}
@@ -103,7 +114,6 @@ export function GiftPage() {
   const { profiles } = useData();
   const settings = useSettings();
   const notice = useNotice();
-  const { run } = useAction();
   const requests = useRef(new LatestRequest());
   const [profileId, setProfileId] = useState(params.get("profile") || "");
   const [manualCity, setManualCity] = useState(params.get("city") || "");
@@ -249,28 +259,6 @@ export function GiftPage() {
       setStreamText("");
     }
   };
-  const save = () => {
-    if (!result) return;
-    void run(async () => {
-      await saveRecord("orders", {
-        ...newEntity(),
-        title: `给 ${result.profileName} 的${kind === "box" ? "惊喜" : "心意"}`,
-        profileId: result.profileId,
-        profileName: result.profileName,
-        items: result.result.items,
-        budget: result.budget,
-        blessing: result.result.blessing,
-        source: "gift",
-        recommendationId: result.id,
-        expectDate: "",
-        status: "pending",
-        note: "",
-        placeId: "",
-        placeSnapshot: null,
-      });
-      notice({ text: "已保存到心意清单" });
-    });
-  };
   return (
     <>
       <PageTitle
@@ -402,6 +390,7 @@ export function GiftPage() {
                 />
                 我确认本次发送以上信息
               </label>
+              <button type="button" className="text-link" disabled={pending} onClick={()=>{setMode("local");setConsent(false);}}>改用本地灵感</button>
               <Link to="/settings" className="text-link">
                 配置在线服务
                 <ArrowRight size={14} />
@@ -440,7 +429,6 @@ export function GiftPage() {
               <GiftResultCard
                 result={result.result}
                 city={result.city}
-                onSave={save}
                 onBlessingChange={(blessing) =>
                   setResult((current) =>
                     current
@@ -452,6 +440,7 @@ export function GiftPage() {
                   )
                 }
               />
+              <GiftDestination key={result.id} gift={result} />
               {(result.providerId || result.modelId) && (
                 <p className="section-footnote">
                   模型来源：{result.providerId} / {result.modelId}

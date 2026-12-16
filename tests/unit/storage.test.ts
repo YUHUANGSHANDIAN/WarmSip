@@ -1,3 +1,4 @@
+import { saveGift } from "../../src/storage/gift";
 import { afterEach, beforeEach, describe, it, expect } from "vitest";
 import { zipSync, strToU8 } from "fflate";
 import Dexie from "dexie";
@@ -157,6 +158,67 @@ describe("transactional local storage", () => {
     db.close();
     await db.open();
     expect((await db.maps.get(map.id))?.title).toBe("一起探索");
+  });
+});
+describe("gift destinations", () => {
+  async function recommendation() {
+    const gift = recommendationSchema.parse({
+      ...newEntity(),
+      city: "成都",
+      result: {
+        summary: "选花",
+        items: [{ name: "花束" }],
+        healthTips: [],
+        blessing: "好心情",
+      },
+    });
+    await db.recommendations.add(gift);
+    return gift;
+  }
+  it("round-trips a new place, order and recommendation in a fresh database", async () => {
+    const { map } = await fixture();
+    const gift = await recommendation();
+    const order = await saveGift(gift, { mapId: map.id, name: "街角花店" }, db);
+    const target = new WarmDatabase("restore-" + crypto.randomUUID());
+    try {
+      await importBackup(
+        await readBackup(new File([await exportBackup(db)], "gift.zip")),
+        target,
+      );
+      expect(await target.places.get(order.placeId)).toMatchObject({
+        orderId: order.id,
+        status: "toGift",
+        city: "成都",
+      });
+      expect(await target.orders.get(order.id)).toMatchObject({
+        recommendationId: gift.id,
+        placeSnapshot: { name: "街角花店" },
+      });
+      expect(await target.recommendations.get(gift.id)).toEqual(gift);
+    } finally {
+      await target.delete();
+    }
+  });
+  it("keeps existing links and rejects a stale destination", async () => {
+    const { map, place } = await fixture();
+    const gift = await recommendation();
+    const link = { mapId: map.id, placeId: place.id };
+    const order = await saveGift(gift, link, db);
+    await expect(saveGift(gift, link, db)).rejects.toThrow("已关联");
+    expect(await db.orders.count()).toBe(1);
+    expect((await db.places.get(place.id))?.orderId).toBe(order.id);
+  });
+  it("rolls back the new place if order creation fails", async () => {
+    const { map } = await fixture();
+    const gift = await recommendation();
+    db.orders.hook("creating", () => {
+      throw new Error("storage full");
+    });
+    await expect(
+      saveGift(gift, { mapId: map.id, name: "不应写入" }, db),
+    ).rejects.toThrow("storage full");
+    expect(await db.places.count()).toBe(1);
+    expect(await db.orders.count()).toBe(0);
   });
 });
 describe("portable backups", () => {
