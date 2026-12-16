@@ -1,4 +1,5 @@
 .git
+/.warmsip-local
 node_modules
 dist
 src-tauri
@@ -12,3 +13,29 @@ harmony
 *.jks
 *.p12
 *.pfx
+
+# Private archives, task notes and local service data
+**/.warmsip-local
+**/archive-input
+**/WarmSipArchive
+**/WarmSip_[0-9]*.md
+**/WarmSip_Codex_*.md
+**/Protected-User-Data*
+**/INVALID-PARTIAL-*
+**/*.zip
+**/.env
+**/.env.*
+data
+
+# Local test outputs, verification evidence and operation records
+**/artifacts
+**/test-results
+**/playwright-report
+**/coverage
+**/*.log
+**/*-evidence
+**/native-release-evidence-*
+**/release-verify
+**/local-bulk-cleanup-manual.json
+**/manual-cleanup-result.json
+**/github-actions-cleanup-manifest.json

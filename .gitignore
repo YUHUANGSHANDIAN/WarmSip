@@ -1,4 +1,5 @@
 node_modules/
+/.warmsip-local/
 dist/
 dist-before-release-*/
 dist-server/
@@ -34,3 +35,21 @@ harmony/**/build/
 harmony/local.properties
 参考_参考应用.zip
 参考_小红书地图功能.jpg
+
+# Private archives and task notes, including nested copies
+**/.warmsip-local/
+archive-input/
+WarmSipArchive/
+WarmSipArchive*.zip
+WarmSip_[0-9]*.md
+WarmSip_Codex_*.md
+Protected-User-Data*
+INVALID-PARTIAL-*
+
+# Local verification evidence and operation records
+*-evidence/
+native-release-evidence-*/
+release-verify/
+local-bulk-cleanup-manual.json
+manual-cleanup-result.json
+github-actions-cleanup-manifest.json
