@@ -1,7 +1,20 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat, lstat } from "node:fs/promises";
+import { assertPublicPath } from "./public-path.mjs";
 import { join } from "node:path";
 
-const assets = join("dist", "assets");
+async function checkInputs(path) {
+  assertPublicPath(path);
+  const entry = await lstat(path);
+  if (entry.isSymbolicLink()) throw new Error("Linked build input");
+  if (entry.isDirectory()) {
+    for (const name of await readdir(path)) await checkInputs(join(path,name));
+  }
+}
+const webRoot = process.argv[2] || "dist";
+for (const root of [webRoot,"docs","public","server","shared","dist-server"]) {
+  await checkInputs(root);
+}
+const assets = join(webRoot, "assets");
 const files = await readdir(assets);
 const javascript = files.filter((file) => file.endsWith(".js"));
 const secretPatterns = [

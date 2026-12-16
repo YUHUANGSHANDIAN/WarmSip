@@ -8,6 +8,7 @@ import {
 import { join, relative, basename } from "node:path";
 import { execFileSync } from "node:child_process";
 import { zipSync } from "fflate";
+import { assertPublicPath } from "./public-path.mjs";
 
 const [kind, selectedPlatform, target] = process.argv.slice(2);
 const { version } = JSON.parse(await readFile("package.json", "utf8"));
@@ -27,9 +28,12 @@ if (
 const output = join(artifactRoot, platform);
 await mkdir(output, { recursive: true });
 async function walk(path) {
+  assertPublicPath(path);
   const result = [];
   for (const entry of await readdir(path, { withFileTypes: true })) {
     const child = join(path, entry.name);
+    assertPublicPath(child);
+    if (entry.isSymbolicLink()) throw new Error("Links are not package inputs");
     if (entry.isDirectory()) result.push(...(await walk(child)));
     else if (entry.isFile()) result.push(child);
   }
