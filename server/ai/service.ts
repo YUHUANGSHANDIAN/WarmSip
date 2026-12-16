@@ -1,3 +1,4 @@
+import { VERSION } from "../../shared/domain.js";
 import { giftPayload } from "../../shared/ai.js";
 import { randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
@@ -229,7 +230,7 @@ export class AIService {
       ...(this.store ? { credentials: this.store } : {}),
       identity: {
         userAgent: "short",
-        version: "0.2.0-beta.5",
+        version: VERSION,
         attribution: null,
       },
     });

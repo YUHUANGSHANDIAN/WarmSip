@@ -54,7 +54,7 @@ test("设置页核对服务端 DeepSeek、高德和真实调用状态", async ({
       status: 200,
       contentType: "application/json",
       headers: cors,
-      body: JSON.stringify({ ok: true, version: "0.2.0-beta.5" }),
+      body: JSON.stringify({ ok: true, version: "0.3.0-beta.1" }),
     }),
   );
   await page.route(
@@ -180,6 +180,21 @@ async function createMap(page: Page, title: string) {
   return page.url();
 }
 
+test("本地灵感可直接关联暖迹地点，重启后保留心意", async ({page}) => {
+  const mapUrl = await createMap(page,"周末散步");
+  await page.goto("/#/gifts");
+  await page.getByLabel("本次选择的城市").fill("杭州");
+  await page.getByRole("button",{name:"生成一份暖心建议"}).click();
+  await page.getByLabel("关联暖迹地图").selectOption({label:"周末散步"});
+  await page.getByLabel("新地点名称").fill("街角花店");
+  await page.getByRole("button",{name:"保存心意与地点"}).click();
+  await expect(page.getByRole("link",{name:"查看这份心意"})).toBeVisible();
+  await page.goto(mapUrl);
+  await expect(page.getByRole("heading",{name:"街角花店",exact:true})).toBeVisible();
+  await page.getByRole("link",{name:"心意",exact:true}).click();
+  await page.reload();
+  await expect(page.getByText("街角花店",{exact:true})).toBeVisible();
+});
 async function addPlace(page: Page, name: string) {
   await page
     .getByRole("link", { name: "添加地点", exact: true })
@@ -270,6 +285,7 @@ test("含照片 ZIP 备份在全新浏览器存储中恢复且重复导入跳过
   try {
     await restored.goto("http://127.0.0.1:1421/#/settings");
     await restored.getByLabel("选择备份文件").setInputFiles(file);
+    await expect(restored.getByRole("dialog")).toContainText("预计新增 2 条");
     await restored
       .getByRole("button", { name: "确认导入", exact: true })
       .click();

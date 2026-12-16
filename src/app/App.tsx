@@ -1,3 +1,4 @@
+import { VERSION } from "../domain";
 import { Suspense, lazy, useEffect, useState } from "react";
 import {
   NavLink,
@@ -197,7 +198,7 @@ export function App() {
           <NavLink to="/settings" className="privacy-link">
             你的记录，留在你的设备里 <ArrowUpRight size={15} />
           </NavLink>
-          <small>WarmSip · 0.2.0-beta.5 预发布版</small>
+          <small>WarmSip · {VERSION} 预发布版</small>
         </div>
       </aside>
       <div className="content-shell">

@@ -1,3 +1,4 @@
+import { VERSION } from "../domain";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
@@ -134,7 +135,7 @@ export function SettingsPage() {
             本地使用 · 无需账号 · 地图默认私人
           </p>
         </div>
-        <Badge tone="warm">0.2.0-beta.5 预发布版</Badge>
+        <Badge tone="warm">{VERSION} 预发布版</Badge>
       </div>
       <div className="settings-shortcuts">
         <Link to="/profiles">
