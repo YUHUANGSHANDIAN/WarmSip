@@ -285,16 +285,20 @@ test("含照片 ZIP 备份在全新浏览器存储中恢复且重复导入跳过
   try {
     await restored.goto("http://127.0.0.1:1421/#/settings");
     await restored.getByLabel("选择备份文件").setInputFiles(file);
-    await expect(restored.getByRole("dialog")).toContainText("预计新增 2 条");
+    const preview = restored.getByRole("dialog", { name: "导入前，核对这份备份" });
+    await expect(preview).toContainText("预计新增 2 条");
     await restored
       .getByRole("button", { name: "确认导入", exact: true })
       .click();
-    await expect(restored.getByRole("status")).toContainText("已导入 2 条");
+    await expect(preview).toBeHidden();
+    await expect(restored.getByRole("status").filter({ hasText: /^已导入 2 条，跳过 0 条重复/ })).toBeVisible();
     await restored.getByLabel("选择备份文件").setInputFiles(file);
+    await expect(preview).toContainText("预计新增 0 条");
     await restored
       .getByRole("button", { name: "确认导入", exact: true })
       .click();
-    await expect(restored.getByRole("status")).toContainText("跳过 2 条重复");
+    await expect(preview).toBeHidden();
+    await expect(restored.getByRole("status").filter({ hasText: /^已导入 0 条，跳过 2 条重复/ })).toBeVisible();
     await restored.goto("http://127.0.0.1:1421/#/maps");
     await restored
       .getByRole("link")
