@@ -1,18 +1,12 @@
-.git
-/.warmsip-local
-node_modules
-dist
-src-tauri
-android
-harmony
-.env
-.env.*
-*.zip
-*.jpg
-*.keystore
-*.jks
-*.p12
-*.pfx
+# The Dockerfile only copies these production inputs.
+**
+!package.json
+!package-lock.json
+!tsconfig.server.json
+!server/
+!server/**
+!shared/
+!shared/**
 
 # Private archives, task notes and local service data
 **/.warmsip-local
@@ -20,9 +14,20 @@ harmony
 **/WarmSipArchive
 **/WarmSip_[0-9]*.md
 **/WarmSip_Codex_*.md
+**/WarmSip_Project_Background_*.md
 **/Protected-User-Data*
 **/INVALID-PARTIAL-*
 **/*.zip
+**/*.bak
+**/*.pem
+**/*.key
+**/*.keystore
+**/*.jks
+**/*.p12
+**/*.pfx
+**/billing_*.png
+**/invoice_*.png
+**/账单_*.png
 **/.env
 **/.env.*
 data

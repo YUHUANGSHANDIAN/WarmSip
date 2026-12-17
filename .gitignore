@@ -43,8 +43,15 @@ WarmSipArchive/
 WarmSipArchive*.zip
 WarmSip_[0-9]*.md
 WarmSip_Codex_*.md
+WarmSip_Project_Background_*.md
 Protected-User-Data*
 INVALID-PARTIAL-*
+*.bak
+*.pem
+*.key
+billing_*.png
+invoice_*.png
+账单_*.png
 
 # Local verification evidence and operation records
 *-evidence/
