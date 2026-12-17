@@ -5,7 +5,7 @@ import {
   mkdir,
   copyFile,
 } from "node:fs/promises";
-import { join, relative, basename } from "node:path";
+import { basename, extname, join, relative, sep } from "node:path";
 import { constants } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { zipSync } from "fflate";
@@ -42,6 +42,46 @@ async function walk(path) {
   }
   return result;
 }
+
+async function assertPackageDirectory(path) {
+  if (!(await assertPublicEntry(path)).isDirectory())
+    throw new Error("Expected a package input directory");
+}
+
+async function linuxInstallers(target) {
+  if (!target) throw new Error("Expected a Linux bundle directory");
+  const bundle = assertPublicPath(target);
+  let parent = process.cwd();
+  for (const component of relative(parent, bundle).split(sep)) {
+    parent = join(parent, component);
+    await assertPackageDirectory(parent);
+  }
+
+  const installers = [];
+  for (const [folder, extension] of [
+    ["appimage", ".AppImage"],
+    ["deb", ".deb"],
+  ]) {
+    const directory = join(bundle, folder);
+    await assertPackageDirectory(directory);
+    const names = (await readdir(directory)).filter(
+      (name) => extname(name).toLowerCase() === extension.toLowerCase(),
+    );
+    if (names.length !== 1)
+      throw new Error(`Expected one ${extension} artifact, found ${names.length}`);
+
+    const [name] = names;
+    const source = join(directory, name);
+    if (!(await assertPublicEntry(source)).isFile())
+      throw new Error(`Expected a regular ${extension} artifact`);
+    const expected = `WarmSip_${version}_amd64${extension}`;
+    if (name !== expected)
+      throw new Error(`Unexpected ${extension} artifact name; expected ${expected}`);
+    installers.push({ source, extension });
+  }
+  return installers;
+}
+
 async function zip(name, roots) {
   const files = {};
   for (const [path, prefix] of roots) {
@@ -83,29 +123,32 @@ if (kind === "web") {
     join(output, `WarmSip_${version}_android-debug.apk`),
     constants.COPYFILE_EXCL,
   );
-} else {
-  const extensions = platform.startsWith("windows")
-    ? [".exe"]
-    : platform.startsWith("linux")
-      ? [".AppImage", ".deb"]
-      : [".dmg"];
-  const files = (await walk(target)).filter(
-    (p) =>
-      basename(p).includes(version) &&
-      extensions.some((e) => p.endsWith(e)),
-  );
-  for (const extension of extensions) {
-    const found = files.filter((p) => p.endsWith(extension));
-    if (found.length !== 1)
-      throw new Error(
-        `Expected one ${extension} artifact, found ${found.length}`,
-      );
+} else if (platform === "linux-x64") {
+  const installers = await linuxInstallers(target);
+  if ((await readdir(output)).length)
+    throw new Error("Linux package output directory must be empty");
+  for (const { source, extension } of installers)
     await copyFile(
-      found[0],
+      source,
       join(output, `WarmSip_${version}_${platform}${extension}`),
       constants.COPYFILE_EXCL,
     );
-  }
+} else {
+  const extension = platform.startsWith("windows") ? ".exe" : ".dmg";
+  const found = (await walk(target)).filter(
+    (p) =>
+      basename(p).includes(version) &&
+      p.endsWith(extension),
+  );
+  if (found.length !== 1)
+    throw new Error(
+      `Expected one ${extension} artifact, found ${found.length}`,
+    );
+  await copyFile(
+    found[0],
+    join(output, `WarmSip_${version}_${platform}${extension}`),
+    constants.COPYFILE_EXCL,
+  );
 }
 const sha =
   process.env.GITHUB_SHA ||

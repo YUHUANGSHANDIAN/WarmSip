@@ -34,10 +34,22 @@ jobs:
       - run: npm run server:build
       - run: npm run build
       - run: npm run check:bundle
-      - run: node --test scripts/public-path.test.mjs
+      - run: node --test scripts/public-path.test.mjs scripts/package.test.mjs
       - run: node scripts/package.mjs web
+      - run: git diff --exit-code -- package-lock.json
       - run: npm run audit:prod
       - run: npm audit --audit-level=high
+
+  linux-package:
+    if: github.ref_type != 'tag'
+    needs: quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/linux-package
 
   browser:
     runs-on: ubuntu-24.04

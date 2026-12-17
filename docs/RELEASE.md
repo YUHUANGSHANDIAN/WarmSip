@@ -1,10 +1,14 @@
 # 发布流程与证据清单
 
-## v0.3.0-beta.1 源码候选
+## v0.3.0-beta.2 源码候选
 
-[草稿 PR #32](https://github.com/YUHUANGSHANDIAN/WarmSip/pull/32) 维护当前候选。候选尚无标签、草稿 Release 或公开安装包。候选检查以 PR 最新提交对应的 CI 和 [验收记录](VALIDATION.md) 为准。正式发布流程先核对主线提交和标签，再构建同源资产、检查内容与下载哈希，最后独立确认公开状态。
+候选检查以修复 PR 最新提交对应的 CI 和 [验收记录](VALIDATION.md) 为准。正式发布流程先核对主线提交和标签，再构建同源资产、检查内容与下载哈希，最后独立确认公开状态。
 
 发布矩阵为 Windows x64 NSIS、Linux x64 AppImage/DEB、macOS arm64/x64 DMG、Android debug APK、Web/PWA ZIP 和 Server ZIP。Windows 计划产物无 Authenticode 签名，macOS 为 ad-hoc 签名且未公证，Android 使用 debug 签名。HarmonyOS 缺少本轮 HAP 交付。发布前须记录 Linux GTK 链的 `glib 0.18.5` 残余风险，并由发布评审决定是否交付 Linux 资产。
+
+## v0.3.0-beta.1 历史发布尝试
+
+PR #32 已合并，标签指向 `1cccc3047a769395c15370e271e689a43ad2e055`。Linux 已生成两个安装包，DEB 通过启动冒烟，后续打包因中间目录的链接而失败。该 Draft 未上传资产。[发布工作流](https://github.com/YUHUANGSHANDIAN/WarmSip/actions/runs/50052166316)
 
 ## v0.2.0-beta.5 历史发布证据
 
@@ -44,7 +48,7 @@ node scripts/checksums.mjs --verify --out=artifacts/web/SHA256SUMS-web
 
 Linux 需要 WebKitGTK 4.1、GTK3、libappindicator3、librsvg、patchelf；AppImage 另依赖系统的 AppImage/FUSE 支持（或解包运行）。macOS 最低系统配置为 12.0，实际可用版本以各架构运行验证为准。Windows 需要 WebView2；安装包按当前用户安装。未配置发行证书的产物仅用于预发布测试。
 
-发布工作流先调用核心质量工作流，再独立编译全部平台。标签必须指向 `main` 历史中的版本匹配提交。工作流只创建或复用 Draft 预发布；任一平台失败或资产缺失都会阻止上传、汇总与公开。只有发布准备、上传和汇总任务拥有最小必要写权限，构建任务只有读取权限。每个平台的打包脚本核实真实文件数量后生成版本化文件名、提交 SHA 与元数据；上传前再次校验 SHA256，汇总任务下载全部资产后再次校验统一清单。维护者在完成本机 Windows 安装验收后，才可手工把 Draft 改为公开预发布。
+发布工作流先调用核心质量工作流，再独立编译全部平台。标签必须指向 `main` 历史中的版本匹配提交。工作流只创建或复用 Draft 预发布。任一平台失败或资产缺失都会阻止资产交付。构建任务只有读取权限，发布准备、上传和汇总任务使用各自所需的写权限。打包生成版本化产物和记录提交 SHA 的构建清单。上传前校验各平台哈希，随后下载 Draft 资产核验统一清单。维护者审核 Draft 并明确批准后公开预发布。正式安装或升级单独审批。
 
 AI 服务需要单独的安全配置。`SERVICE_ACCESS_TOKEN` 和 `AI_CREDENTIAL_ENCRYPTION_KEY` 不得写入构建产物；Docker 部署挂载持久化数据卷。没有真实服务商凭证或部署环境时，发布资产仍可包含完整服务端，但 AI/地图/天气在线状态必须标为“未联调”。
 

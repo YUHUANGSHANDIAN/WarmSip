@@ -105,21 +105,20 @@ jobs:
             }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/linux-package
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: runner.os != 'Linux'
         with: { node-version: 24.22.2, cache: npm }
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-11-10
+        if: runner.os != 'Linux'
         with:
           toolchain: "1.99.0"
           targets: ${{ matrix.target }}
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xvfb
-      - run: npm ci
-      - run: npx tauri build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
-      - if: runner.os == 'Linux'
-        name: Install DEB and launch WebView under Xvfb
-        run: |
-          sudo dpkg -i src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
-          xvfb-run -a sh -c 'warmsip > /tmp/warmsip.log 2>&1 & pid=$!; sleep 8; kill -0 "$pid"; result=$?; kill "$pid" || true; cat /tmp/warmsip.log; exit "$result"'
+      - if: runner.os != 'Linux'
+        run: npm ci
+      - if: runner.os != 'Linux'
+        run: npx tauri build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
       - if: runner.os == 'macOS'
         name: Mount DMG, verify ad-hoc signature and launch installed copy
         run: |
@@ -134,9 +133,12 @@ jobs:
           pgrep -x warmsip
           sw_vers
           uname -m
-      - run: node scripts/package.mjs desktop ${{ matrix.platform }} src-tauri/target/${{ matrix.target }}/release/bundle
-      - run: node scripts/checksums.mjs --out=artifacts/${{ matrix.platform }}/SHA256SUMS-${{ matrix.platform }} artifacts/${{ matrix.platform }}
-      - run: node scripts/checksums.mjs --verify --out=artifacts/${{ matrix.platform }}/SHA256SUMS-${{ matrix.platform }}
+      - if: runner.os != 'Linux'
+        run: node scripts/package.mjs desktop ${{ matrix.platform }} src-tauri/target/${{ matrix.target }}/release/bundle
+      - if: runner.os != 'Linux'
+        run: node scripts/checksums.mjs --out=artifacts/${{ matrix.platform }}/SHA256SUMS-${{ matrix.platform }} artifacts/${{ matrix.platform }}
+      - if: runner.os != 'Linux'
+        run: node scripts/checksums.mjs --verify --out=artifacts/${{ matrix.platform }}/SHA256SUMS-${{ matrix.platform }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-${{ matrix.platform }}
