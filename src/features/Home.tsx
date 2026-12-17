@@ -64,25 +64,30 @@ export function HomePage() {
     if (cached) setWeather(cached);
     if (!weatherCity || !settings.serviceUrl) return;
     setWeatherStatus("loading");
-    const c = new AbortController();
-    void services
-      .weather(weatherCity, c.signal)
-      .then((value) => {
-        setWeather(value);
-        saveWeather(value, weatherCity);
-        setWeatherStatus("ready");
-      })
-      .catch((error) => {
-        if (!(error instanceof DOMException && error.name === "AbortError")) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void services
+        .weather(weatherCity, controller.signal)
+        .then((value) => {
+          if (controller.signal.aborted) return;
+          setWeather(value);
+          saveWeather(value, weatherCity);
+          setWeatherStatus("ready");
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
           if (cached) {
             setWeather({ ...cached, cacheStatus: "stale" });
             setWeatherStatus("ready");
             return;
           }
           setWeatherStatus("error");
-        }
-      });
-    return () => c.abort();
+        });
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [weatherCity, settings.serviceUrl]);
   const hour = new Date().getHours();
   const greeting = hour < 11 ? "早上好" : hour < 18 ? "下午好" : "晚上好";
