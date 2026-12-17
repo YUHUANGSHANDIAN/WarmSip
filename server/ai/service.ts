@@ -1,8 +1,6 @@
 import { VERSION } from "../../shared/domain.js";
 import { giftPayload } from "../../shared/ai.js";
 import { randomUUID } from "node:crypto";
-import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
 import type {
   ApiKeyCredential,
   Credential,
@@ -128,35 +126,17 @@ function classifyAIError(message: string, cancelled: boolean) {
   return { code: "UPSTREAM_ERROR", message: "AI 服务暂不可用" };
 }
 
-function isPrivateAddress(address: string) {
-  const value = address.toLowerCase().replace(/^\[|\]$/g, "");
-  if (isIP(value) === 4) {
-    const [a, b] = value.split(".").map(Number);
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      a >= 224
-    );
-  }
-  if (isIP(value) === 6)
-    return (
-      value === "::1" ||
-      value.startsWith("fc") ||
-      value.startsWith("fd") ||
-      value.startsWith("fe8") ||
-      value.startsWith("fe9") ||
-      value.startsWith("fea") ||
-      value.startsWith("feb") ||
-      value.startsWith("::ffff:127.") ||
-      value.startsWith("::ffff:10.") ||
-      value.startsWith("::ffff:192.168.")
-    );
-  return true;
+export function customCompletionsFetch(
+  baseUrl: string,
+  send: typeof fetch = globalThis.fetch,
+): typeof fetch {
+  const endpoint = new URL(baseUrl + "/chat/completions");
+  return async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.href !== endpoint.href)
+      throw new AIStoreError("CUSTOM_ENDPOINT_DENIED", "请求地址与批准的模型端点不符");
+    return send(input, { ...init, redirect: "error" });
+  };
 }
 
 function modelDescriptor(model: {
@@ -347,60 +327,24 @@ export class AIService {
     );
   }
 
-  private async validRemoteEndpoint(baseUrl: string) {
+  private checkedCustomEndpoint(baseUrl: string) {
     const url = new URL(baseUrl);
-    if (url.username || url.password || url.search || url.hash)
-      throw new AIStoreError(
-        "INVALID_ENDPOINT",
-        "自定义服务地址不能包含凭证、查询参数或片段",
-      );
-    const local = ["localhost", "127.0.0.1", "::1", "[::1]"].includes(
-      url.hostname,
-    );
-    const normalized = url.href.replace(/\/$/, "");
-    const explicitlyAllowed = (this.options.allowedLocalEndpoints || []).some(
-      (allowed) =>
-        normalized === allowed || normalized.startsWith(`${allowed}/`),
-    );
-    if (explicitlyAllowed) {
-      if (!this.options.allowLocalEndpoints)
-        throw new AIStoreError(
-          "LOCAL_ENDPOINT_DENIED",
-          "本地模型端点未由服务端总开关启用",
-        );
-      if (!["http:", "https:"].includes(url.protocol))
-        throw new AIStoreError("INSECURE_ENDPOINT", "模型端点协议不受支持");
-      return normalized;
-    }
-    if (
-      local &&
-      (!this.options.allowLocalEndpoints ||
-        !["http:", "https:"].includes(url.protocol) ||
-        !(this.options.allowedLocalEndpoints || []).some(
-          (allowed) =>
-            normalized === allowed || normalized.startsWith(`${allowed}/`),
-        ))
-    )
-      throw new AIStoreError(
-        "LOCAL_ENDPOINT_DENIED",
-        "本地模型端点需要服务端显式允许并精确配置",
-      );
-    if (!local && url.protocol !== "https:")
-      throw new AIStoreError("INSECURE_ENDPOINT", "远程模型端点必须使用 HTTPS");
-    if (!local) {
-      const addresses = isIP(url.hostname)
-        ? [{ address: url.hostname }]
-        : await lookup(url.hostname, { all: true, verbatim: true });
-      if (
-        !addresses.length ||
-        addresses.some(({ address }) => isPrivateAddress(address))
-      )
-        throw new AIStoreError(
-          "PRIVATE_ENDPOINT_DENIED",
-          "不允许访问私网、回环或云元数据地址",
-        );
-    }
+    if (url.username || url.password || url.search || url.hash ||
+      !["http:", "https:"].includes(url.protocol))
+      throw new AIStoreError("INVALID_ENDPOINT", "请填写有效的 HTTP 或 HTTPS 模型地址");
+    const normalized = url.href.replace(/\/+$/, "");
+    if (!this.options.allowLocalEndpoints || !this.options.allowedLocalEndpoints?.includes(normalized))
+      throw new AIStoreError("LOCAL_ENDPOINT_DENIED", "自定义模型须由服务端管理员启用，并将完整基础地址列入允许清单");
     return normalized;
+  }
+
+  private customTransport(connection: AIConnection) {
+    const injected = this.options.extraProviders?.some(
+      (provider) => provider.id === connection.id,
+    );
+    if (connection.providerId !== "custom" || injected) return {};
+    const baseUrl = this.checkedCustomEndpoint(connection.baseUrl);
+    return { fetch: customCompletionsFetch(baseUrl), maxRetries: 0 };
   }
 
   async saveConnection(input: AIConnectionInput): Promise<AIConnection> {
@@ -411,7 +355,7 @@ export class AIService {
       );
     const parsed = aiConnectionInputSchema.parse(input);
     if (parsed.providerId === "custom") {
-      const baseUrl = await this.validRemoteEndpoint(parsed.baseUrl);
+      const baseUrl = this.checkedCustomEndpoint(parsed.baseUrl);
       const id = parsed.id || randomUUID();
       const now = Date.now();
       const existing = (await this.store.connections()).find(
@@ -497,6 +441,7 @@ export class AIService {
         : runtimeConnection;
     if (!models || !connection)
       throw new AIStoreError("NOT_FOUND", "AI 连接不存在");
+    const transport = this.customTransport(connection);
     try {
       if (connection.origin === "environment") {
         const configured = this.options.staticConnection!;
@@ -555,7 +500,7 @@ export class AIService {
             { role: "user", content: "Connection test", timestamp: Date.now() },
           ],
         },
-        { signal: AbortSignal.timeout(20000), maxTokens: 8 },
+        { ...transport, signal: AbortSignal.timeout(20000), maxTokens: 8 },
       );
       if (probe.stopReason === "error" || probe.stopReason === "aborted")
         throw new Error("模型探针失败");
@@ -821,6 +766,7 @@ export class AIService {
         "MODEL_NOT_FOUND",
         "所选模型不存在，请刷新模型目录",
       );
+    const transport = this.customTransport(connection);
     const runId = newAIUsageId();
     const startedAt = Date.now();
     const prompt = taskPrompts[request.taskId];
@@ -867,6 +813,7 @@ export class AIService {
       },
       {
         signal,
+        ...transport,
         maxTokens: maxTokens[request.taskId],
         ...(connection.origin === "environment" && this.options.staticConnection
           ? { apiKey: this.options.staticConnection.apiKey }
