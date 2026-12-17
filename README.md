@@ -2,9 +2,9 @@
 
 ![WarmSip 原创品牌](assets/brand/exports/readme-banner.png)
 
-WarmSip 0.2.0-beta.5 是无需注册的本地关怀记录应用：保存收礼人档案、选礼灵感、心意清单和时间胶囊，在「暖迹地图」中留下想去、去过、想送与已送的地点。记录与照片保存在本机；AI、高德地点、底图与天气通过可配置的 Fastify 服务连接。
+WarmSip 是无需注册的本地关怀记录应用。可以保存收礼人档案、选礼灵感、心意清单和时间胶囊，在「暖迹地图」中留下想去、去过、想送与已送的地点。记录与照片保存在本机，AI、高德地点、底图与天气通过可选的 Fastify 服务连接。
 
-**预发布状态：** 本地业务、暖纸手帐设计系统、pi AI 1.5.0 多模型服务、流式选礼、文案、地图灵感、城市导览和足迹故事均已实现。缺少生产凭证时，真实在线服务仍会明确显示“未联调”。HarmonyOS 暂无可安装 HAP。
+**当前源码候选为 0.3.0-beta.1。** 本地选礼可直接关联暖迹地点，导入备份时可先查看重复和冲突数量。在线选礼按当次确认的字段发送数据。本轮在线服务使用模拟数据进行验证。HarmonyOS 暂无可安装 HAP。
 
 [最新预发布 v0.2.0-beta.5](https://github.com/YUHUANGSHANDIAN/WarmSip/releases/tag/v0.2.0-beta.5) · [CI](https://github.com/YUHUANGSHANDIAN/WarmSip/actions) · [变更记录](docs/CHANGELOG.md) · [构建发布](docs/RELEASE.md) · [平台与存储策略](docs/PLATFORM_POLICY.md) · [Render 免费部署](docs/RENDER_FREE_DEPLOY.md) · [在线联调](docs/ONLINE_INTEGRATION.md)
 
