@@ -7,6 +7,7 @@ const preview = spawn(
   [
     "node_modules/vite/bin/vite.js",
     "preview",
+    ...(process.env.WARMSIP_PREVIEW_DIR ? ["--outDir", process.env.WARMSIP_PREVIEW_DIR] : []),
     "--host",
     "127.0.0.1",
     "--port",

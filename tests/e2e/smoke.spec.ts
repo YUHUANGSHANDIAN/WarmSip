@@ -54,7 +54,7 @@ test("设置页核对服务端 DeepSeek、高德和真实调用状态", async ({
       status: 200,
       contentType: "application/json",
       headers: cors,
-      body: JSON.stringify({ ok: true, version: "0.2.0-beta.5" }),
+      body: JSON.stringify({ ok: true, version: "0.3.0-beta.1" }),
     }),
   );
   await page.route(
@@ -83,6 +83,7 @@ test("设置页核对服务端 DeepSeek、高德和真实调用状态", async ({
           details: {
             ai: detail("DeepSeek · 服务端环境"),
             places: detail("高德 Web 服务"),
+            geocode: { ...detail("高德地理编码"), lastErrorCode: "AMAP_RATE_LIMITED" },
             weather: detail("高德天气"),
             map: detail("高德 JS API"),
           },
@@ -162,12 +163,31 @@ test("设置页核对服务端 DeepSeek、高德和真实调用状态", async ({
   await page.getByLabel("服务地址").fill("https://service.example.test");
   await page.getByLabel("服务访问令牌").fill("test-access-token-1234567890");
   await page.getByRole("button", { name: "保存并检查连接" }).click();
-  await expect(page.getByText(/DeepSeek AI：最近调用成功/)).toBeVisible();
+  await expect(page.getByText(/DeepSeek（服务端环境）：服务报告最近调用成功/)).toBeVisible();
+  await expect(page.getByText("高德地理编码：最近调用失败 · AMAP_RATE_LIMITED")).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "DeepSeek · 服务端环境" }),
   ).toBeVisible();
   await expect(page.getByText(/服务端环境 · 只读/)).toBeVisible();
   await expect(page.getByText(/本次服务进程内保留/)).toBeVisible();
+  const authorization: (string | null)[] = [];
+  await page.route("https://another-service.example.test/**", async (route) => {
+    const headers = {
+      ...cors,
+      "access-control-allow-methods": "GET, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+    };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    if (route.request().url().endsWith("/healthz"))
+      return route.fulfill({ headers, json: { ok: true } });
+    authorization.push(await route.request().headerValue("authorization"));
+    return route.fulfill({ status: 401, headers, json: { code: "UNAUTHORIZED" } });
+  });
+  await page.getByLabel("服务地址").fill("https://another-service.example.test");
+  await expect(page.getByText(/DeepSeek（服务端环境）：服务报告最近调用成功/)).toBeHidden();
+  await page.getByRole("button", { name: "保存并检查连接" }).click();
+  await expect(page.getByText("连接失败，可检查配置后重试")).toBeVisible();
+  expect(authorization).toEqual([null]);
 });
 
 async function createMap(page: Page, title: string) {
@@ -180,6 +200,65 @@ async function createMap(page: Page, title: string) {
   return page.url();
 }
 
+test("本地选礼到关联心意、重启及新数据库恢复", async ({ page, browser }, info) => {
+  await page.goto("/#/profiles/new");
+  await page.getByLabel("称呼").fill("测试朋友");
+  await page.getByRole("button", { name: "保存 TA 的档案" }).click();
+  await expect(page.getByText("测试朋友", { exact: true })).toBeVisible();
+  const mapUrl = await createMap(page, "周末散步");
+  await page.goto("/#/gifts");
+  const recipient = page.getByLabel("这份关心送给谁");
+  await expect(recipient.getByRole("option", { name: "测试朋友 · 朋友" })).toBeAttached();
+  await recipient.selectOption({ label: "测试朋友 · 朋友" });
+  await page.getByLabel("本次选择的城市").fill("杭州");
+  await page.getByRole("button",{name:"生成一份暖心建议"}).click();
+  await page.getByLabel("关联暖迹地图").selectOption({label:"周末散步"});
+  await page.getByLabel("新地点名称").fill("街角花店");
+  await page.getByRole("button",{name:"保存心意与地点"}).click();
+  await expect(page.getByRole("link",{name:"查看这份心意"})).toBeVisible();
+  await page.goto(mapUrl);
+  await expect(page.getByRole("heading",{name:"街角花店",exact:true})).toBeVisible();
+  const marker = page.getByRole("button", { name: "在地图上查看 街角花店" });
+  await marker.click();
+  await page.getByRole("link", { name: "详情 / 编辑" }).click();
+  const placeUrl = page.url();
+  await page.getByRole("button", { name: "返回", exact: true }).click();
+  await expect(marker).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("link", { name: "详情 / 编辑" }).click();
+  await page.getByRole("link", { name: "查看关联心意" }).click();
+  const orderUrl = page.url();
+  await page.reload();
+  await expect(page.getByLabel("这份心意的名字")).toHaveValue(/测试朋友/);
+  await page.getByRole("link", { name: "查看关联地点" }).click();
+  await expect(page).toHaveURL(placeUrl);
+
+  await page.goto("/#/settings");
+  await page.getByRole("button", { name: "导出完整备份", exact: true }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("dialog").getByRole("button", { name: "导出完整备份" }).click();
+  const file = info.outputPath("gift-backup.zip");
+  await (await download).saveAs(file);
+  const context = await browser.newContext({ viewport: page.viewportSize() });
+  try {
+    const restored = await context.newPage();
+    await restored.goto(new URL("/#/settings", orderUrl).href);
+    await restored.getByLabel("选择备份文件").setInputFiles(file);
+    const preview = restored.getByRole("dialog", { name: "导入前，核对这份备份" });
+    await expect(preview).toContainText("预计新增 5 条");
+    await restored.getByRole("button", { name: "关闭弹窗" }).click();
+    await expect(preview).toBeHidden();
+    await restored.getByLabel("选择备份文件").setInputFiles(file);
+    await expect(preview).toContainText("预计新增 5 条");
+    await preview.getByRole("button", { name: "确认导入" }).click();
+    await expect(preview).toBeHidden();
+    await restored.goto(orderUrl);
+    await restored.getByRole("link", { name: "查看关联地点" }).click();
+    await restored.getByRole("link", { name: "查看关联心意" }).click();
+    await expect(restored.getByLabel("这份心意的名字")).toHaveValue(/测试朋友/);
+  } finally {
+    await context.close();
+  }
+});
 async function addPlace(page: Page, name: string) {
   await page
     .getByRole("link", { name: "添加地点", exact: true })
@@ -270,15 +349,20 @@ test("含照片 ZIP 备份在全新浏览器存储中恢复且重复导入跳过
   try {
     await restored.goto("http://127.0.0.1:1421/#/settings");
     await restored.getByLabel("选择备份文件").setInputFiles(file);
+    const preview = restored.getByRole("dialog", { name: "导入前，核对这份备份" });
+    await expect(preview).toContainText("预计新增 2 条");
     await restored
       .getByRole("button", { name: "确认导入", exact: true })
       .click();
-    await expect(restored.getByRole("status")).toContainText("已导入 2 条");
+    await expect(preview).toBeHidden();
+    await expect(restored.getByRole("status").filter({ hasText: /^已导入 2 条，跳过 0 条重复/ })).toBeVisible();
     await restored.getByLabel("选择备份文件").setInputFiles(file);
+    await expect(preview).toContainText("预计新增 0 条");
     await restored
       .getByRole("button", { name: "确认导入", exact: true })
       .click();
-    await expect(restored.getByRole("status")).toContainText("跳过 2 条重复");
+    await expect(preview).toBeHidden();
+    await expect(restored.getByRole("status").filter({ hasText: /^已导入 0 条，跳过 2 条重复/ })).toBeVisible();
     await restored.goto("http://127.0.0.1:1421/#/maps");
     await restored
       .getByRole("link")
@@ -382,6 +466,7 @@ test("关键页面在六档宽度没有横向溢出或标题挤压", async ({ pa
       "/gifts",
       "/profiles",
       "/orders",
+      "/capsules",
       "/settings",
     ]) {
       await page.goto(`/#${route}`);

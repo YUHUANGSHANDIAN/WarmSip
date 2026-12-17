@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   fauxAssistantMessage,
   fauxProvider,
 } from "@earendil-works/pi-ai/providers/faux";
-import { AIService } from "../../server/ai/service";
+import { AIService, customCompletionsFetch } from "../../server/ai/service";
 import { FileCredentialStore } from "../../server/ai/store";
 import type { AIConnection, AIStreamEvent } from "../../shared/ai";
 
@@ -118,6 +118,17 @@ describe("AI credential and provider boundary", () => {
         modelIds: ["default"],
       }),
     ).rejects.toMatchObject({ code: "LOCAL_ENDPOINT_DENIED" });
+  });
+
+  it("allows requests only to the approved completions path and rejects redirects", async () => {
+    const send = vi.fn<typeof fetch>(async () => new Response("{}"));
+    const request = customCompletionsFetch("https://models.example.test/v1", send);
+    await request("https://models.example.test/v1/chat/completions",{method:"POST"});
+    expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith("https://models.example.test/v1/chat/completions",{method:"POST",redirect:"error"});
+    await expect(request("https://other.example.test/v1/chat/completions")).rejects.toMatchObject({code:"CUSTOM_ENDPOINT_DENIED"});
+    await expect(request("https://models.example.test/other")).rejects.toMatchObject({code:"CUSTOM_ENDPOINT_DENIED"});
+    expect(send).toHaveBeenCalledOnce();
   });
 
   it("allows only an explicitly listed local model origin", async () => {

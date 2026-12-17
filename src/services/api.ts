@@ -3,6 +3,7 @@ import {
   recommendationResultSchema,
   poiSchema,
   weatherSchema,
+  providerCapabilityStatusSchema,
   type RecommendationRequest,
   type Capabilities,
 } from "../domain";
@@ -17,7 +18,9 @@ import {
 } from "../domain";
 import { getSettings } from "../storage/db";
 let accessToken = "";
-export function setAccessToken(token: string) {
+let tokenBase = "";
+export function setAccessToken(token: string, serviceUrl = "") {
+  tokenBase = validateServiceUrl(serviceUrl);
   accessToken = token.trim();
 }
 export class ServiceError extends Error {
@@ -50,7 +53,15 @@ export async function apiRequest(
   timeout = 15000,
 ): Promise<unknown> {
   const settings = await getSettings();
-  const base = validateServiceUrl(settings.serviceUrl);
+  return requestService(settings.serviceUrl, path, init, timeout);
+}
+async function requestService(
+  serviceUrl: string,
+  path: string,
+  init: RequestInit = {},
+  timeout = 15000,
+): Promise<unknown> {
+  const base = validateServiceUrl(serviceUrl);
   if (!base)
     throw new ServiceError(
       "尚未配置在线服务，可继续使用本地功能",
@@ -67,10 +78,11 @@ export async function apiRequest(
   try {
     const response = await fetch(`${base}/api/v1${path}`, {
       ...init,
+      redirect: "error",
       signal: controller.signal,
       headers: {
         "Content-Type": "application/json",
-        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        ...(base === tokenBase && accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       },
     });
     const data = await response.json();
@@ -115,6 +127,7 @@ export async function probeService(
       method: "GET",
       headers: { Accept: "application/json" },
       cache: "no-store",
+      redirect: "error",
       signal: controller.signal,
     });
     if (!response.ok)
@@ -130,6 +143,7 @@ export async function probeService(
     if (!data?.ok)
       throw new ServiceError("服务返回了无效的健康检查结果", "INVALID_HEALTH");
   } catch (error) {
+    if (signal?.aborted) throw signal.reason;
     if (controller.signal.aborted)
       throw new ServiceError(
         String(controller.signal.reason?.message || "服务唤醒超时"),
@@ -162,7 +176,7 @@ async function serviceContext() {
     base,
     headers: {
       "Content-Type": "application/json",
-      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      ...(base === tokenBase && accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
     },
   };
 }
@@ -174,34 +188,11 @@ const capabilitiesSchema = z.object({
   mapJsKey: z.string(),
   mapProxyUrl: z.string(),
   details: z.object({
-    ai: z.object({
-      configured: z.boolean(),
-      source: z.string(),
-      lastSuccessAt: z.number().nullable(),
-      lastCheckedAt: z.number().nullable(),
-      lastErrorCode: z.string(),
-    }),
-    places: z.object({
-      configured: z.boolean(),
-      source: z.string(),
-      lastSuccessAt: z.number().nullable(),
-      lastCheckedAt: z.number().nullable(),
-      lastErrorCode: z.string(),
-    }),
-    weather: z.object({
-      configured: z.boolean(),
-      source: z.string(),
-      lastSuccessAt: z.number().nullable(),
-      lastCheckedAt: z.number().nullable(),
-      lastErrorCode: z.string(),
-    }),
-    map: z.object({
-      configured: z.boolean(),
-      source: z.string(),
-      lastSuccessAt: z.number().nullable(),
-      lastCheckedAt: z.number().nullable(),
-      lastErrorCode: z.string(),
-    }),
+    ai: providerCapabilityStatusSchema,
+    places: providerCapabilityStatusSchema,
+    geocode: providerCapabilityStatusSchema.optional(),
+    weather: providerCapabilityStatusSchema,
+    map: providerCapabilityStatusSchema,
   }),
 });
 export interface AIProvider {
@@ -217,12 +208,11 @@ export interface WeatherProvider {
   ) => Promise<z.infer<typeof weatherSchema>>;
 }
 export const services = {
-  checkConnection: async (signal?: AbortSignal): Promise<Capabilities> => {
-    const settings = await getSettings();
-    const base = validateServiceUrl(settings.serviceUrl);
+  checkConnection: async (signal?: AbortSignal, serviceUrl?: string): Promise<Capabilities> => {
+    const base = validateServiceUrl(serviceUrl ?? (await getSettings()).serviceUrl);
     await probeService(base, signal);
     return capabilitiesSchema.parse(
-      await apiRequest("/capabilities", { signal }, 30000),
+      await requestService(base, "/capabilities", { signal }, 30000),
     );
   },
   capabilities: async (signal?: AbortSignal): Promise<Capabilities> =>
@@ -235,9 +225,10 @@ export const services = {
         60000,
       ),
     ),
-  weather: async (city: string, signal: AbortSignal) =>
+  weather: async (city: string, signal: AbortSignal, serviceUrl?: string) =>
     weatherSchema.parse(
-      await apiRequest(`/weather?city=${encodeURIComponent(city)}`, { signal }),
+      await requestService(serviceUrl ?? (await getSettings()).serviceUrl,
+        `/weather?city=${encodeURIComponent(city)}`, { signal }),
     ),
   search: async (
     query: {
@@ -355,7 +346,8 @@ export const services = {
       method: "POST",
       headers,
       body: JSON.stringify(input),
-      signal,
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]),
     });
     if (!response.ok) {
       const data = (await response.json().catch(() => ({}))) as {
@@ -371,9 +363,15 @@ export const services = {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    let received = 0;
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      received += value.byteLength;
+      if (received > 2_000_000) {
+        await reader.cancel();
+        throw new ServiceError("AI 响应超过限制，请缩短内容后重试");
+      }
       buffer += decoder.decode(value, { stream: true });
       const frames = buffer.split(/\r?\n\r?\n/);
       buffer = frames.pop() || "";

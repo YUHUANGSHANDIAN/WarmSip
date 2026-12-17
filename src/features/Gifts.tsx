@@ -1,3 +1,4 @@
+import { GiftDestination } from "../components/GiftDestination";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -30,6 +31,7 @@ import {
 } from "../storage/db";
 import {
   newEntity,
+  giftPayload,
   recommendationResultSchema,
   type GiftResult,
   type Recommendation,
@@ -38,6 +40,15 @@ import {
 } from "../domain";
 import { resolveLocation, localInspiration } from "../services/context";
 import { LatestRequest, services } from "../services/api";
+function CopyBlessing({value}: {value: string}) {
+  const notice = useNotice();
+  const {run} = useAction();
+  if (!value) return null;
+  return <button type="button" className="text-link" onClick={()=>void run(async()=>{
+    await navigator.clipboard.writeText(value);
+    notice({text:"祝福已复制"});
+  })}>复制祝福</button>;
+}
 export function GiftResultCard({
   result,
   city,
@@ -76,6 +87,7 @@ export function GiftResultCard({
         <Heart size={20} />
         <p>“{result.blessing}”</p>
       </div>
+      <CopyBlessing value={result.blessing} />
       {onBlessingChange && (
         <AIWritingAssistant
           source={result.blessing}
@@ -102,7 +114,6 @@ export function GiftPage() {
   const { profiles } = useData();
   const settings = useSettings();
   const notice = useNotice();
-  const { run } = useAction();
   const requests = useRef(new LatestRequest());
   const [profileId, setProfileId] = useState(params.get("profile") || "");
   const [manualCity, setManualCity] = useState(params.get("city") || "");
@@ -132,16 +143,32 @@ export function GiftPage() {
     const controller = new AbortController();
     void services
       .aiState(controller.signal)
-      .then(setAiState)
-      .catch(() => setAiState(undefined));
+      .then((next) => { if (!controller.signal.aborted) setAiState(next); })
+      .catch(() => { if (!controller.signal.aborted) setAiState(undefined); });
     return () => controller.abort();
   }, [mode, settings.aiEnabled, settings.serviceUrl]);
+  const disclosure = {
+    taskId: "gift" as const,
+    fields: [
+      "关系", "城市", "场景", "预算", "选礼模式",
+      ...(settings.aiSendLikes && profile?.likes ? ["偏好"] : []),
+      ...(settings.aiSendSensitive && profile?.allergies ? ["过敏"] : []),
+      ...(settings.aiSendSensitive && profile?.diet ? ["饮食需求"] : []),
+    ],
+    includesSensitive: Boolean(settings.aiSendSensitive && (profile?.allergies || profile?.diet)),
+    includesPhotos: false,
+  };
   const generate = async () => {
     if (pending) return;
+    if (mode === "ai" && (!settings.aiEnabled || !settings.serviceUrl)) {
+      notice({ text: "请先连接服务并启用 AI，或改用本地灵感", error: true });
+      return;
+    }
     if (mode === "ai" && !consent) {
       notice({ text: "请先确认向在线服务发送选定的必要信息", error: true });
       return;
     }
+    setConsent(false);
     setPending(true);
     setResult(undefined);
     setStreamText("");
@@ -171,28 +198,8 @@ export function GiftPage() {
                 .streamAI(
                   {
                     taskId: "gift",
-                    payload: input,
-                    consent: {
-                      taskId: "gift",
-                      fields: [
-                        "关系",
-                        "城市",
-                        "场景",
-                        "预算",
-                        ...(settings.aiSendLikes && input.likes ? ["偏好"] : []),
-                        ...(settings.aiSendSensitive && input.allergies
-                          ? ["过敏"]
-                          : []),
-                        ...(settings.aiSendSensitive && input.diet
-                          ? ["饮食需求"]
-                          : []),
-                      ],
-                      includesSensitive: Boolean(
-                        settings.aiSendSensitive &&
-                          (input.allergies || input.diet),
-                      ),
-                      includesPhotos: false,
-                    },
+                    payload: giftPayload(input, disclosure),
+                    consent: disclosure,
                     budget: {
                       dailyUsd: settings.aiBudgetDailyUsd,
                       monthlyUsd: settings.aiBudgetMonthlyUsd,
@@ -252,28 +259,6 @@ export function GiftPage() {
       setStreamText("");
     }
   };
-  const save = () => {
-    if (!result) return;
-    void run(async () => {
-      await saveRecord("orders", {
-        ...newEntity(),
-        title: `给 ${result.profileName} 的${kind === "box" ? "惊喜" : "心意"}`,
-        profileId: result.profileId,
-        profileName: result.profileName,
-        items: result.result.items,
-        budget: result.budget,
-        blessing: result.result.blessing,
-        source: "gift",
-        recommendationId: result.id,
-        expectDate: "",
-        status: "pending",
-        note: "",
-        placeId: "",
-        placeSnapshot: null,
-      });
-      notice({ text: "已保存到心意清单" });
-    });
-  };
   return (
     <>
       <PageTitle
@@ -308,7 +293,7 @@ export function GiftPage() {
             <select
               value={profileId}
               disabled={pending}
-              onChange={(e) => setProfileId(e.target.value)}
+              onChange={(e) => {setConsent(false); setProfileId(e.target.value)}}
             >
               <option value="">给自己 / 暂不关联档案</option>
               {profiles.map((p) => (
@@ -374,7 +359,7 @@ export function GiftPage() {
             <select
               value={mode}
               disabled={pending}
-              onChange={(e) => setMode(e.target.value as "local" | "ai")}
+              onChange={(e) => { setConsent(false); setMode(e.target.value as "local" | "ai"); }}
             >
               <option value="local">本地灵感 · 无需网络</option>
               <option value="ai">在线 AI · 需要服务配置</option>
@@ -395,7 +380,7 @@ export function GiftPage() {
           {mode === "ai" && (
             <div className="consent-panel">
               <p>
-                将发送：关系、口味、过敏与忌口、饮食需求、城市、场景和预算。称呼、身体状态、私人备注、照片和足迹不发送。
+                本次发送{disclosure.fields.join("、")}。称呼、身体状态、私人备注、照片和足迹保留在本机。
               </p>
               <label className="checkbox">
                 <input
@@ -405,6 +390,7 @@ export function GiftPage() {
                 />
                 我确认本次发送以上信息
               </label>
+              <button type="button" className="text-link" disabled={pending} onClick={()=>{setMode("local");setConsent(false);}}>改用本地灵感</button>
               <Link to="/settings" className="text-link">
                 配置在线服务
                 <ArrowRight size={14} />
@@ -443,7 +429,6 @@ export function GiftPage() {
               <GiftResultCard
                 result={result.result}
                 city={result.city}
-                onSave={save}
                 onBlessingChange={(blessing) =>
                   setResult((current) =>
                     current
@@ -455,6 +440,7 @@ export function GiftPage() {
                   )
                 }
               />
+              <GiftDestination key={result.id} gift={result} />
               {(result.providerId || result.modelId) && (
                 <p className="section-footnote">
                   模型来源：{result.providerId} / {result.modelId}

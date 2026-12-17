@@ -1129,7 +1129,7 @@ export function PlaceForm() {
   const location = useLocation();
   const navigate = useNavigate();
   const notice = useNotice();
-  const { profiles, maps } = useData();
+  const { profiles, maps, orders } = useData();
   const map = maps.find((m) => m.id === mapId);
   const { busy, run } = useAction();
   const existing = useLiveQuery(
@@ -1145,6 +1145,7 @@ export function PlaceForm() {
   const [picking, setPicking] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [addressSearch, setAddressSearch] = useState(false);
+  const linkedOrder = orders.find((order) => order.id === existing?.orderId && order.placeId === id);
   useEffect(() => {
     if (existing) {
       setForm(existing);
@@ -1475,7 +1476,12 @@ export function PlaceForm() {
         </Badge>
         <div className="form-actions">
           <SaveButton busy={busy}>保存地点与故事</SaveButton>
-          {id && (
+          {linkedOrder ? (
+            <Link to={`/orders/${linkedOrder.id}`} className="button secondary">
+              <Heart size={16} />
+              查看关联心意
+            </Link>
+          ) : id && (
             <Link to={`/orders/new?place=${id}`} className="button secondary">
               <Heart size={16} />
               关联一份心意

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const VERSION = "0.2.0-beta.5";
+export const VERSION = "0.3.0-beta.1";
 const text = z.string().trim();
 const timestamp = z.number().int().nonnegative();
 export const dateOnly = z.string().refine((s) => {
@@ -273,6 +273,7 @@ export interface Capabilities {
   details: {
     ai: ProviderCapabilityStatus;
     places: ProviderCapabilityStatus;
+    geocode?: ProviderCapabilityStatus;
     weather: ProviderCapabilityStatus;
     map: ProviderCapabilityStatus;
   };

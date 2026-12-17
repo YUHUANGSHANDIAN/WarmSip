@@ -16,6 +16,27 @@ const headers = {
   origin: "http://localhost:1420",
 };
 describe("service authorization and upstream boundaries", () => {
+  it("keeps geocoding and POI capability evidence independent", async () => {
+    const fetcher = vi.fn(async (url: URL | RequestInfo) => Response.json(
+      String(url).includes("/geocode/regeo")
+        ? { status: "1", regeocode: { formatted_address: "测试地址", addressComponent: { city: "杭州", province: "浙江" } } }
+        : { status: "1", geocodes: [{ formatted_address: "测试地址", city: "杭州", location: "120.1,30.2" }] },
+    ));
+    const app = createServer({ ...config, amapKey: "test" }, fetcher);
+    try {
+      const request = (url: string) => app.inject({ url, headers });
+      expect((await request("/api/v1/geocode?address=lab")).statusCode).toBe(200);
+      expect((await request("/api/v1/reverse-geocode?latitude=30.2&longitude=120.1")).json())
+        .toEqual({ city: "杭州", address: "测试地址" });
+      const status = (await request("/api/v1/capabilities")).json().details;
+      expect(status.geocode.lastSuccessAt).toEqual(expect.any(Number));
+      expect(status.places.lastSuccessAt).toBeNull();
+      expect(status.weather.lastSuccessAt).toBeNull();
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally {
+      await app.close();
+    }
+  });
   it("exposes only health without authentication and protects AI state", async () => {
     const app = createServer(config);
     try {

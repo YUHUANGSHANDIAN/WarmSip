@@ -8,6 +8,7 @@ import {
   orderSchema,
   capsuleSchema,
   settingsSchema,
+  snapshot,
   type Profile,
   type MapCollection,
   type PlaceRecord,
@@ -90,6 +91,35 @@ export async function saveRecord<K extends RecordTable>(
     await (database[table] as Table).put(record);
   });
   return record;
+}
+export async function saveLinkedOrder(input: Order, database = db) {
+  const { orders, places, maps } = database;
+  return database.transaction("rw", [orders, places, maps], async () => {
+    const previous = await orders.get(input.id);
+    if (previous?.deletedAt) throw new Error("心意已移入回收站");
+    const updatedAt = Date.now();
+    const order = orderSchema.parse({ ...input, updatedAt });
+    if (order.placeId && order.placeId !== previous?.placeId) {
+      const place = await places.get(order.placeId);
+      const map = place ? await maps.get(place.mapId) : undefined;
+      if (!place || place.deletedAt !== null || !map || map.deletedAt !== null)
+        throw new Error("地点不可用，请重新选择");
+      if (place.orderId && place.orderId !== order.id) {
+        const linked = await orders.get(place.orderId);
+        if (linked && linked.deletedAt === null && linked.placeId === place.id)
+          throw new Error("地点已关联另一份心意，请重新选择");
+      }
+      await places.update(place.id, { orderId: order.id, updatedAt });
+      order.placeSnapshot = snapshot(place);
+    }
+    if (previous?.placeId && previous.placeId !== order.placeId) {
+      const previousPlace = await places.get(previous.placeId);
+      if (previousPlace?.orderId === order.id)
+        await places.update(previousPlace.id, { orderId: "", updatedAt });
+    }
+    await orders.put(order);
+    return order;
+  });
 }
 export async function softDelete(
   table: RecordTable,

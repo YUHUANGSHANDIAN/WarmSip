@@ -1,4 +1,12 @@
-# 0.2.0-beta.5 发布说明与证据清单
+# 发布流程与证据清单
+
+## v0.3.0-beta.1 源码候选
+
+[草稿 PR #32](https://github.com/YUHUANGSHANDIAN/WarmSip/pull/32) 维护当前候选。候选尚无标签、草稿 Release 或公开安装包。候选检查以 PR 最新提交对应的 CI 和 [验收记录](VALIDATION.md) 为准。正式发布流程先核对主线提交和标签，再构建同源资产、检查内容与下载哈希，最后独立确认公开状态。
+
+发布矩阵为 Windows x64 NSIS、Linux x64 AppImage/DEB、macOS arm64/x64 DMG、Android debug APK、Web/PWA ZIP 和 Server ZIP。Windows 计划产物无 Authenticode 签名，macOS 为 ad-hoc 签名且未公证，Android 使用 debug 签名。HarmonyOS 缺少本轮 HAP 交付。发布前须记录 Linux GTK 链的 `glib 0.18.5` 残余风险，并由发布评审决定是否交付 Linux 资产。
+
+## v0.2.0-beta.5 历史发布证据
 
 `v0.2.0-beta.3` 与 `v0.2.0-beta.4` 的 Android 模拟器门禁均失败，对应 Tag 与失败 Draft 保留且不可移动；修复 `/places/new` 路由误匹配后，以新的 PR、主分支门禁和同一提交创建 `v0.2.0-beta.5`。不得覆盖任何已有标签与资产。
 
@@ -6,7 +14,7 @@
 
 每个平台单独记录：配置、编译、签名、安装启动、核心流程验证和上传。GitHub Actions 的平台矩阵使用 `fail-fast: false`，一个平台失败不会掩盖其他平台的结果。发布资产必须带 `SHA256SUMS`，并在上传前执行校验。
 
-当前门禁包括 ESLint、TypeScript、48 项 Vitest、16 项 Playwright 运行、服务端和 Web/PWA 生产构建、生产依赖审计、客户端包边界检查、Docker 健康与鉴权、Tauri、Capacitor 和 ArkWeb 配置。高德、天气、AI 真实推理、签名、公证和 HarmonyOS HAP 必须依据实际凭证与设备日志填写；模拟测试不得写成已联调。
+旧版门禁包括 ESLint、TypeScript、48 项 Vitest、16 项 Playwright 运行、服务端和 Web/PWA 生产构建、生产依赖审计、客户端包边界检查、Docker 健康与鉴权、Tauri、Capacitor 和 ArkWeb 配置。候选的高德、天气、AI 真实推理、签名、公证和 HarmonyOS HAP 以同次实测证据为准。
 
 ## 工具链与目录
 

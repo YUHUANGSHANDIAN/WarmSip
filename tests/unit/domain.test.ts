@@ -1,3 +1,4 @@
+import { giftPayload } from "../../shared/ai";
 import { describe, it, expect, vi } from "vitest";
 import {
   coordinateSchema,
@@ -18,6 +19,13 @@ import {
 } from "../../src/services/api";
 
 describe("dates, geography and privacy", () => {
+  it("only discloses opted-in gift fields and never forwards private notes", () => {
+    const data = { city: "杭州", likes: "茶", allergies: "花生", diet: "清淡", note: "私人", health: "私人" };
+    const consent = { taskId: "gift" as const, fields: ["城市","偏好", "过敏"], includesSensitive: false, includesPhotos: false };
+    expect(JSON.parse(JSON.stringify(giftPayload(data,{...consent,fields:["城市"]})))).toEqual({city:"杭州"});
+    expect(giftPayload(data,consent)).toEqual({city:"杭州",likes:"茶"});
+    expect(giftPayload(data,{...consent,includesSensitive:true})).toEqual({city:"杭州",likes:"茶",allergies:"花生"});
+  });
   it("rejects impossible calendar dates and invalid coordinates", () => {
     expect(dateOnly.safeParse("2026-02-29").success).toBe(false);
     expect(dateOnly.parse("2028-02-29")).toBe("2028-02-29");
@@ -165,7 +173,7 @@ describe("request cancellation", () => {
 describe("Render Free connection wake-up", () => {
   it("probes the public health endpoint before checking authenticated capabilities", async () => {
     const fetchMock = vi.fn(async () =>
-      Response.json({ ok: true, version: "0.2.0-beta.5" }),
+      Response.json({ ok: true, version: "0.3.0-beta.1" }),
     );
     vi.stubGlobal("fetch", fetchMock);
     try {

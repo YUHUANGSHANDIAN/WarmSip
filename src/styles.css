@@ -4440,3 +4440,22 @@ html[data-motion="reduced"] *::after {
     min-height: 42px;
   }
 }
+
+.gift-destination, .route-summary {
+  display: grid;
+  gap: .85rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin: 1rem 0;
+  padding: clamp(1rem, 3vw, 1.4rem);
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  background: var(--sage);
+  color: var(--text);
+}
+.gift-destination strong { display: flex; align-items: center; gap: .55rem; }
+.gift-destination strong svg { color: var(--primary); }
+.gift-destination .field, .gift-destination select { min-width: 0; width: 100%; }
+.gift-destination small, .route-summary small { color: var(--muted); line-height: 1.6; }
+.route-summary p { margin: 0; font-weight: 600; }
+.consent-panel .text-link + .text-link { margin-inline-start: 1rem; }

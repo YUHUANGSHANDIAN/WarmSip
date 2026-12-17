@@ -20,27 +20,30 @@ import { Photo, Badge } from "../components/ui";
 import { upcomingAnniversaries } from "../services/time";
 import { services } from "../services/api";
 import { weatherSchema, type Weather, statusLabels } from "../domain";
-const weatherCacheKey = "warmsip.weather-cache.v1";
-function cachedWeather(city: string): Weather | undefined {
+const weatherCacheKey = (serviceUrl: string) => `warmsip.weather-cache.v2:${serviceUrl}`;
+function cachedWeather(city: string, serviceUrl: string): Weather | undefined {
   try {
-    const values = JSON.parse(localStorage.getItem(weatherCacheKey) || "{}") as Record<
+    const values = JSON.parse(localStorage.getItem(weatherCacheKey(serviceUrl)) || "{}") as Record<
       string,
       unknown
     >;
     const parsed = weatherSchema.safeParse(values[city]);
-    return parsed.success ? parsed.data : undefined;
+    if (!parsed.success) return;
+    const stale = parsed.data.cacheStatus === "stale" || Date.now() - parsed.data.fetchedAt > 30 * 60 * 1000;
+    return { ...parsed.data, cacheStatus: stale ? "stale" : "cached" };
   } catch {
     return undefined;
   }
 }
-function saveWeather(value: Weather, requestedCity: string) {
+function saveWeather(value: Weather, requestedCity: string, serviceUrl: string) {
   try {
+    const cacheKey = weatherCacheKey(serviceUrl);
     const values = JSON.parse(
-      localStorage.getItem(weatherCacheKey) || "{}",
+      localStorage.getItem(cacheKey) || "{}",
     ) as Record<string, Weather>;
     values[value.city] = value;
     values[requestedCity] = value;
-    localStorage.setItem(weatherCacheKey, JSON.stringify(values));
+    localStorage.setItem(cacheKey, JSON.stringify(values));
   } catch {
     // Cached weather is an optional offline aid.
   }
@@ -51,6 +54,7 @@ export function HomePage() {
   const [weather, setWeather] = useState<Weather>();
   const [weatherProfileId, setWeatherProfileId] = useState("");
   const [weatherCityOverride, setWeatherCityOverride] = useState("");
+  const [weatherRetry, setWeatherRetry] = useState(0);
   const [weatherStatus, setWeatherStatus] = useState<
     "idle" | "loading" | "ready" | "error"
   >("idle");
@@ -60,30 +64,34 @@ export function HomePage() {
   useEffect(() => {
     setWeather(undefined);
     setWeatherStatus("idle");
-    const cached = weatherCity ? cachedWeather(weatherCity) : undefined;
+    const serviceUrl = settings.serviceUrl;
+    const cached = weatherCity && serviceUrl ? cachedWeather(weatherCity, serviceUrl) : undefined;
     if (cached) setWeather(cached);
-    if (!weatherCity || !settings.serviceUrl) return;
+    if (!weatherCity || !serviceUrl) return;
     setWeatherStatus("loading");
-    const c = new AbortController();
-    void services
-      .weather(weatherCity, c.signal)
-      .then((value) => {
-        setWeather(value);
-        saveWeather(value, weatherCity);
-        setWeatherStatus("ready");
-      })
-      .catch((error) => {
-        if (!(error instanceof DOMException && error.name === "AbortError")) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void services
+        .weather(weatherCity, controller.signal, serviceUrl)
+        .then((value) => {
+          if (controller.signal.aborted) return;
+          setWeather(value);
+          saveWeather(value, weatherCity, serviceUrl);
+          setWeatherStatus("ready");
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
           if (cached) {
             setWeather({ ...cached, cacheStatus: "stale" });
-            setWeatherStatus("ready");
-            return;
           }
           setWeatherStatus("error");
-        }
-      });
-    return () => c.abort();
-  }, [weatherCity, settings.serviceUrl]);
+        });
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [weatherCity, settings.serviceUrl, weatherRetry]);
   const hour = new Date().getHours();
   const greeting = hour < 11 ? "早上好" : hour < 18 ? "下午好" : "晚上好";
   const anniversary = upcomingAnniversaries(profiles)[0];
@@ -398,6 +406,11 @@ export function HomePage() {
                   <ArrowRight size={14} />
                 </Link>
               </>
+            )}
+            {weatherStatus === "error" && (
+              <button type="button" className="button ghost" onClick={() => setWeatherRetry((n) => n + 1)}>
+                重试天气
+              </button>
             )}
           </section>
           <section className="anniversary-card">

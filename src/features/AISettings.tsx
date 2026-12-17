@@ -115,9 +115,23 @@ export function AISettings({ enabled }: { enabled: boolean }) {
   const notice = useNotice();
   const oauthTimer = useRef<number | undefined>(undefined);
 
+  const [loadError, setLoadError] = useState("");
+  const loading = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
     if (!enabled) return;
-    setState(await services.aiState());
+    loading.current?.abort();
+    const controller = new AbortController();
+    loading.current = controller;
+    setLoadError("");
+    try {
+      const next = await services.aiState(controller.signal);
+      if (!controller.signal.aborted) setState(next);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setState(undefined);
+      setLoadError("暂时无法读取模型。请核对服务地址和令牌，确认服务已唤醒。");
+      throw error;
+    }
   }, [enabled]);
 
   useEffect(() => {
@@ -126,6 +140,7 @@ export function AISettings({ enabled }: { enabled: boolean }) {
       notice({ text: storageMessage(error), error: true }),
     );
     return () => {
+      loading.current?.abort();
       if (oauthTimer.current) window.clearTimeout(oauthTimer.current);
     };
   }, [enabled, load, notice]);
@@ -235,12 +250,22 @@ export function AISettings({ enabled }: { enabled: boolean }) {
           <strong>先配置并检查在线服务</strong>
           <p>保存服务地址和访问令牌后，这里会读取真实连接状态。</p>
         </div>
+      ) : loadError ? (
+        <div className="info-panel" role="alert">
+          <p>{loadError} 本地选礼仍可使用。</p>
+          <button type="button" className="button secondary" onClick={()=>void run(load)}>重新读取模型</button>
+        </div>
       ) : !state ? (
         <div className="loading-state" role="status">
           正在读取 AI 连接…
         </div>
       ) : tab === "connections" ? (
         <>
+          <div className="route-summary">
+            <strong>选礼默认模型</strong>
+            <p>{state.routes.find(r=>r.taskId==="gift")?.modelId || "尚未选择，请前往任务路由设置"}</p>
+            <small>读取配置不会生成推荐。测试模型可能产生用量，请先核对服务商额度。</small>
+          </div>
           <div className="ai-connection-grid">
             {state.connections.length ? (
               state.connections.map((connection) => (
@@ -256,7 +281,7 @@ export function AISettings({ enabled }: { enabled: boolean }) {
                       }
                     >
                       {connection.status === "connected" ? <Check size={12} /> : null}
-                      {connection.status}
+                      {{configured:"已配置，待验证",connected:"已通过连接测试",expired:"授权已过期",error:"连接异常",disabled:"已停用"}[connection.status]}
                     </Badge>
                     <h3>{connection.label}</h3>
                     <p>
@@ -265,7 +290,7 @@ export function AISettings({ enabled }: { enabled: boolean }) {
                         : methodLabels[connection.authType]}{" "}
                       · {connection.maskedCredential}
                     </p>
-                    <small>{connection.modelCount} 个可用模型</small>
+                    <small>{connection.modelCount} 个模型 · {connection.lastCheckedAt ? "上次检查 " + new Date(connection.lastCheckedAt).toLocaleString("zh-CN") : "尚未检查"}</small>
                     {connection.lastError && (
                       <p className="field-error">{connection.lastError}</p>
                     )}

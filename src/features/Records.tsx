@@ -33,7 +33,7 @@ import {
   Photo,
   PhotoPicker,
 } from "../components/ui";
-import { db, saveRecord, softDelete, restoreRecord } from "../storage/db";
+import { db, saveRecord, saveLinkedOrder, softDelete, restoreRecord } from "../storage/db";
 import {
   newEntity,
   orderSchema,
@@ -233,6 +233,7 @@ export function OrderForm() {
     if (existing) setForm(existing);
   }, [existing]);
   const linked = places.find((p) => p.id === params.get("place"));
+  const savedPlace = places.find((p) => p.id === existing?.placeId);
   useEffect(() => {
     if (!id && linked)
       setForm((f) => ({
@@ -273,7 +274,7 @@ export function OrderForm() {
             )
               throw new Error("新的期望日期不能早于今天");
             const profile = profiles.find((p) => p.id === form.profileId);
-            await saveRecord("orders", {
+            await saveLinkedOrder({
               ...form,
               profileName: profile?.name || form.profileName,
             });
@@ -373,6 +374,11 @@ export function OrderForm() {
             </div>
           </div>
         )}
+        {savedPlace && (
+          <Link to={`/maps/${savedPlace.mapId}/places/${savedPlace.id}`} className="text-link">
+            查看关联地点
+          </Link>
+        )}
         {form.items.length > 0 && (
           <div className="info-panel">
             {form.items.map((i, n) => (
@@ -404,7 +410,7 @@ export function OrderForm() {
           />
         </Field>
         <div className="form-actions">
-          <SaveButton busy={busy}>保存心意</SaveButton>
+          <SaveButton busy={busy || Boolean(id && !existing)}>保存心意</SaveButton>
         </div>
       </Form>
       {confirm && (

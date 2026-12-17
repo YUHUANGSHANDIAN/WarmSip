@@ -14,6 +14,7 @@ export default defineConfig({
     ? [["line"], ["html", { open: "never" }]]
     : [["list"]],
   use: {
+    ...(process.env.WARMSIP_LOCAL_EDGE === "1" && !process.env.GITHUB_ACTIONS ? { channel: "msedge" } : {}),
     baseURL: "http://127.0.0.1:1421",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
