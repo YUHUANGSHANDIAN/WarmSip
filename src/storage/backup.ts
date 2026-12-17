@@ -11,6 +11,15 @@ import {
 import { sha256 } from "./media";
 import { type MediaAsset, settingsSchema } from "../domain";
 
+const references = [
+  ["profileId", "profiles"],
+  ["mapId", "maps"],
+  ["placeId", "places"],
+  ["orderId", "orders"],
+  ["recommendationId", "recommendations"],
+  ["capsuleId", "capsules"],
+] as const;
+
 type Records = Record<RecordTable, Record<string, unknown>[]>;
 export interface ImportBundle {
   records: Records;
@@ -287,46 +296,75 @@ function comparable(value: Record<string, unknown>) {
     ),
   );
 }
-export function previewBackup(
+export async function previewBackup(
   bundle: ImportBundle,
   database: WarmDatabase = db,
 ) {
-  return mergeBackup(bundle, database, false);
+  const { summary, revision } = await mergeBackup(bundle, database, false);
+  return { ...summary, revision };
 }
-export function importBackup(
+export async function importBackup(
   bundle: ImportBundle,
   database: WarmDatabase = db,
 ) {
-  return mergeBackup(bundle, database, true);
+  return (await mergeBackup(bundle, database, true)).summary;
+}
+
+export async function confirmBackupImport(
+  bundle: ImportBundle,
+  preview: Awaited<ReturnType<typeof previewBackup>>,
+  database: WarmDatabase = db,
+) {
+  const { summary, revision, stale } = await mergeBackup(
+    bundle, database, true, preview.revision,
+  );
+  if (stale) return { status: "stale", preview: { ...summary, revision } } as const;
+  return { status: "imported", summary } as const;
 }
 async function mergeBackup(
   bundle: ImportBundle,
   database: WarmDatabase,
   write: boolean,
+  confirmedRevision?: string,
 ) {
   const remap = new Map<string, string>();
+  const conflictTables = new Set<RecordTable>();
   const accepted = emptyRecords();
   let duplicates = 0;
   let conflicts = 0;
-  await database.transaction(write ? "rw" : "r", database.tables, async () => {
+  const { revision, stale } = await database.transaction(write ? "rw" : "r", database.tables, async () => {
     // References may form cycles (place <-> order). Allocate all conflicting IDs
     // to a fixed point before deciding which records are duplicates.
     const existing = new Map<string, Record<string, unknown>>();
+    const relevant = new Map<RecordTable, Set<string>>(
+      tables.map((table) => [table, new Set<string>()]),
+    );
+    const mediaIds = new Set(bundle.media.map((asset) => asset.id));
     for (const table of tables) {
       const incoming = bundle.records[table];
       if (new Set(incoming.map((row) => row.id)).size !== incoming.length)
         throw new Error("备份包含重复记录 ID");
-      for (const record of await (database[table] as Table).toArray())
-        existing.set(`${table}:${record.id}`, record);
+      for (const row of incoming) {
+        relevant.get(table)!.add(String(row.id));
+        for (const [field, parent] of references) {
+          if (typeof row[field] === "string" && row[field])
+            relevant.get(parent)!.add(row[field]);
+        }
+        for (const field of ["avatarId", "coverId"] as const) {
+          if (typeof row[field] === "string" && row[field]) mediaIds.add(row[field]);
+        }
+        if (Array.isArray(row.photoIds)) {
+          for (const id of row.photoIds) if (typeof id === "string") mediaIds.add(id);
+        }
+      }
     }
-    const references: [string, RecordTable][] = [
-      ["profileId", "profiles"],
-      ["mapId", "maps"],
-      ["placeId", "places"],
-      ["orderId", "orders"],
-      ["recommendationId", "recommendations"],
-      ["capsuleId", "capsules"],
-    ];
+    for (const [table, wanted] of relevant) {
+      const ids = [...wanted].sort();
+      const rows = await (database[table] as Table).bulkGet(ids);
+      rows.forEach((record, i) => {
+        if (record) existing.set(`${table}:${ids[i]}`, record);
+      });
+    }
     const remapped = (original: Record<string, unknown>) => {
       const r = { ...original };
       for (const [field, parent] of references)
@@ -346,6 +384,7 @@ async function mergeBackup(
             comparable(old) !== comparable(remapped(original))
           ) {
             remap.set(key, crypto.randomUUID());
+            conflictTables.add(table);
             changed = true;
           }
         }
@@ -367,12 +406,11 @@ async function mergeBackup(
       }
     }
     const knownMapIds = new Set([
-      ...(await database.maps.toCollection().primaryKeys()),
+      ...[...relevant.get("maps")!].filter((id) => existing.has(`maps:${id}`)),
       ...accepted.maps.map((m) => m.id),
     ]);
-    const existingMedia = new Set(
-      await database.media.toCollection().primaryKeys(),
-    );
+    const foundMedia = await database.media.where("id").anyOf([...mediaIds]).primaryKeys();
+    const existingMedia = new Set(foundMedia);
     const knownMedia = new Set([
       ...existingMedia,
       ...bundle.media.map((m) => m.id),
@@ -392,18 +430,36 @@ async function mergeBackup(
     for (const m of accepted.maps)
       if (m.coverId && !knownMedia.has(String(m.coverId)))
         throw new Error("备份缺少地图封面");
-    if (!write) return;
+    const restoreSettings = Boolean(bundle.settings && !(await database.settings.get("app")));
+    const conflictTableCounts = await Promise.all(
+      [...conflictTables].sort().map(async (table) => [table, await database[table].count()]),
+    );
+    // Compare the relevant records and content-addressed media before allocating any writes.
+    // Conflict copy IDs are intentionally excluded because they are generated on each attempt.
+    const revision = JSON.stringify([
+      [...existing].map(([key, value]) => [key, comparable(value)]),
+      [...existingMedia].sort(),
+      restoreSettings,
+      conflictTableCounts,
+    ]);
+    const stale = confirmedRevision !== undefined && confirmedRevision !== revision;
+    if (!write || stale) return { revision, stale };
     for (const table of tables)
       await (database[table] as Table).bulkAdd(accepted[table]);
     await database.media.bulkAdd(
       bundle.media.filter((m) => !existingMedia.has(m.id)),
     );
-    if (bundle.settings && !(await database.settings.get("app")))
+    if (restoreSettings)
       await database.settings.put(settingsSchema.parse(bundle.settings));
+    return { revision, stale };
   });
   return {
-    imported: tables.reduce((n, k) => n + accepted[k].length, 0),
-    duplicates,
-    conflicts,
+    summary: {
+      imported: tables.reduce((n, k) => n + accepted[k].length, 0),
+      duplicates,
+      conflicts,
+    },
+    revision,
+    stale,
   };
 }

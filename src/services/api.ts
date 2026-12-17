@@ -3,6 +3,7 @@ import {
   recommendationResultSchema,
   poiSchema,
   weatherSchema,
+  providerCapabilityStatusSchema,
   type RecommendationRequest,
   type Capabilities,
 } from "../domain";
@@ -52,7 +53,15 @@ export async function apiRequest(
   timeout = 15000,
 ): Promise<unknown> {
   const settings = await getSettings();
-  const base = validateServiceUrl(settings.serviceUrl);
+  return requestService(settings.serviceUrl, path, init, timeout);
+}
+async function requestService(
+  serviceUrl: string,
+  path: string,
+  init: RequestInit = {},
+  timeout = 15000,
+): Promise<unknown> {
+  const base = validateServiceUrl(serviceUrl);
   if (!base)
     throw new ServiceError(
       "尚未配置在线服务，可继续使用本地功能",
@@ -179,34 +188,11 @@ const capabilitiesSchema = z.object({
   mapJsKey: z.string(),
   mapProxyUrl: z.string(),
   details: z.object({
-    ai: z.object({
-      configured: z.boolean(),
-      source: z.string(),
-      lastSuccessAt: z.number().nullable(),
-      lastCheckedAt: z.number().nullable(),
-      lastErrorCode: z.string(),
-    }),
-    places: z.object({
-      configured: z.boolean(),
-      source: z.string(),
-      lastSuccessAt: z.number().nullable(),
-      lastCheckedAt: z.number().nullable(),
-      lastErrorCode: z.string(),
-    }),
-    weather: z.object({
-      configured: z.boolean(),
-      source: z.string(),
-      lastSuccessAt: z.number().nullable(),
-      lastCheckedAt: z.number().nullable(),
-      lastErrorCode: z.string(),
-    }),
-    map: z.object({
-      configured: z.boolean(),
-      source: z.string(),
-      lastSuccessAt: z.number().nullable(),
-      lastCheckedAt: z.number().nullable(),
-      lastErrorCode: z.string(),
-    }),
+    ai: providerCapabilityStatusSchema,
+    places: providerCapabilityStatusSchema,
+    geocode: providerCapabilityStatusSchema.optional(),
+    weather: providerCapabilityStatusSchema,
+    map: providerCapabilityStatusSchema,
   }),
 });
 export interface AIProvider {
@@ -222,12 +208,11 @@ export interface WeatherProvider {
   ) => Promise<z.infer<typeof weatherSchema>>;
 }
 export const services = {
-  checkConnection: async (signal?: AbortSignal): Promise<Capabilities> => {
-    const settings = await getSettings();
-    const base = validateServiceUrl(settings.serviceUrl);
+  checkConnection: async (signal?: AbortSignal, serviceUrl?: string): Promise<Capabilities> => {
+    const base = validateServiceUrl(serviceUrl ?? (await getSettings()).serviceUrl);
     await probeService(base, signal);
     return capabilitiesSchema.parse(
-      await apiRequest("/capabilities", { signal }, 30000),
+      await requestService(base, "/capabilities", { signal }, 30000),
     );
   },
   capabilities: async (signal?: AbortSignal): Promise<Capabilities> =>
@@ -240,9 +225,10 @@ export const services = {
         60000,
       ),
     ),
-  weather: async (city: string, signal: AbortSignal) =>
+  weather: async (city: string, signal: AbortSignal, serviceUrl?: string) =>
     weatherSchema.parse(
-      await apiRequest(`/weather?city=${encodeURIComponent(city)}`, { signal }),
+      await requestService(serviceUrl ?? (await getSettings()).serviceUrl,
+        `/weather?city=${encodeURIComponent(city)}`, { signal }),
     ),
   search: async (
     query: {

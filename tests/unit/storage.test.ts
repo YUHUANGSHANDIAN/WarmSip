@@ -5,6 +5,7 @@ import Dexie from "dexie";
 import {
   WarmDatabase,
   saveRecord,
+  saveLinkedOrder,
   softDelete,
   restoreRecord,
   permanentlyDelete,
@@ -14,6 +15,7 @@ import {
   readBackup,
   importBackup,
   previewBackup,
+  confirmBackupImport,
   readLegacy,
 } from "../../src/storage/backup";
 import { sha256 } from "../../src/storage/media";
@@ -204,9 +206,27 @@ describe("gift destinations", () => {
     const gift = await recommendation();
     const link = { mapId: map.id, placeId: place.id };
     const order = await saveGift(gift, link, db);
-    await expect(saveGift(gift, link, db)).rejects.toThrow("已关联");
+    await expect(saveGift(gift, link, db)).resolves.toEqual(order);
+    await expect(saveGift(await recommendation(), link, db)).rejects.toThrow("已关联");
     expect(await db.orders.count()).toBe(1);
     expect((await db.places.get(place.id))?.orderId).toBe(order.id);
+  });
+  it("saves only one order and place when two connections submit the same recommendation", async () => {
+    const { map } = await fixture();
+    const gift = await recommendation();
+    const other = new WarmDatabase(db.name);
+    try {
+      const destination = { mapId: map.id, name: "新地点" };
+      const [first, second] = await Promise.all([
+        saveGift(gift, destination, db),
+        saveGift(gift, destination, other),
+      ]);
+      expect(first.id).toBe(second.id);
+      expect(await db.orders.count()).toBe(1);
+      expect(await db.places.count()).toBe(2);
+    } finally {
+      other.close();
+    }
   });
   it("rolls back the new place if order creation fails", async () => {
     const { map } = await fixture();
@@ -219,6 +239,21 @@ describe("gift destinations", () => {
     ).rejects.toThrow("storage full");
     expect(await db.places.count()).toBe(1);
     expect(await db.orders.count()).toBe(0);
+  });
+  it("moves an order's reverse link atomically and refuses a place claimed by another order", async () => {
+    const { map, place } = await fixture();
+    const newPlace = placeSchema.parse({ ...newEntity(), mapId: map.id, name: "另一个地点" });
+    await db.places.add(newPlace);
+    const gift = await recommendation();
+    const order = await saveGift(gift, { mapId: map.id, placeId: place.id }, db);
+    const moved = await saveLinkedOrder({ ...order, placeId: newPlace.id }, db);
+    expect((await db.places.get(place.id))?.orderId).toBe("");
+    expect((await db.places.get(newPlace.id))?.orderId).toBe(order.id);
+    expect(moved.placeSnapshot?.name).toBe(newPlace.name);
+    const other = orderSchema.parse({ ...newEntity(), title: "另一份心意", placeId: newPlace.id });
+    await expect(saveLinkedOrder(other, db)).rejects.toThrow("已关联另一份心意");
+    expect(await db.orders.count()).toBe(1);
+    expect((await db.places.get(newPlace.id))?.orderId).toBe(order.id);
   });
 });
 describe("portable backups", () => {
@@ -315,16 +350,66 @@ describe("portable backups", () => {
     );
     await db.maps.update(map.id, { title: "本机的新名称" });
     const preview = await previewBackup(bundle, db);
-    expect(preview).toEqual({ imported: 2, duplicates: 1, conflicts: 2 });
+    expect(preview).toMatchObject({ imported: 2, duplicates: 1, conflicts: 2 });
     expect(await db.maps.count()).toBe(1);
     expect(await db.places.count()).toBe(1);
-    const result = await importBackup(bundle, db);
-    expect(result).toEqual(preview);
+    expect(await confirmBackupImport(bundle, preview, db)).toEqual({
+      status: "imported",
+      summary: { imported: 2, duplicates: 1, conflicts: 2 },
+    });
     expect((await db.maps.get(map.id))?.title).toBe("本机的新名称");
     const copy = await db.maps.filter((m) => m.id !== map.id).first();
     expect(copy?.title).toBe("一起探索");
     const children = await db.places.where("mapId").equals(copy!.id).toArray();
     expect(children[0].name).toBe(place.name);
+  });
+  it("requires a second confirmation when another connection changes the conflict without changing counts", async () => {
+    const bundle = readLegacy({ lg_warm_profiles_v1: [
+      { id: "one", name: "甲" },
+      { id: "two", name: "乙" },
+    ] });
+    await importBackup(bundle, db);
+    await db.profiles.update("one", { name: "原冲突对象" });
+    const preview = await previewBackup(bundle, db);
+    const other = new WarmDatabase(db.name);
+    try {
+      await other.transaction("rw", other.profiles, async () => {
+        await other.profiles.update("one", { name: "甲" });
+        await other.profiles.update("two", { name: "新冲突对象" });
+      });
+      const result = await confirmBackupImport(bundle, preview, db);
+      expect(result.status).toBe("stale");
+      expect(await db.profiles.count()).toBe(2);
+      if (result.status !== "stale") throw new Error("Expected a refreshed preview");
+      expect(result.preview).toMatchObject({ imported: 1, duplicates: 1, conflicts: 1 });
+      expect(preview).toMatchObject({ imported: 1, duplicates: 1, conflicts: 1 });
+      expect(result.preview.revision).not.toBe(preview.revision);
+      const outcomes = await Promise.all([
+        confirmBackupImport(bundle, result.preview, db),
+        confirmBackupImport(bundle, result.preview, other),
+      ]);
+      expect(outcomes.map((value) => value.status).sort()).toEqual(["imported", "stale"]);
+      // Both previews refer to the same conflicting original. A second confirmation
+      // must never create another copy of a record already imported by this preview.
+      expect(await db.profiles.count()).toBe(3);
+    } finally {
+      other.close();
+    }
+  });
+  it.each([
+    ["profiles", "avatarId", "头像"],
+    ["maps", "coverId", "地图封面"],
+  ] as const)("blocks a preview and import when %s media is missing", async (table, field, message) => {
+    await fixture();
+    const bundle = await readBackup(new File([await exportBackup(db)], "backup.zip"));
+    bundle.records[table][0][field] = "missing";
+    await expect(previewBackup(bundle, db)).rejects.toThrow(message);
+    await expect(importBackup(bundle, db)).rejects.toThrow(message);
+    expect(await db[table].count()).toBe(1);
+  });
+  it("rejects a broken ZIP without touching the database", async () => {
+    await expect(readBackup(new File(["damaged"], "damaged.zip"))).rejects.toThrow();
+    for (const table of db.tables) expect(await table.count()).toBe(0);
   });
   it("rejects path traversal before importing records", async () => {
     const bytes = zipSync({

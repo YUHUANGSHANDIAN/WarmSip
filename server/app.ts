@@ -198,6 +198,13 @@ export function createServer(
       lastCheckedAt: null as number | null,
       lastErrorCode: "",
     },
+    geocode: {
+      configured: Boolean(config.amapKey),
+      source: config.amapKey ? "高德地理编码" : "",
+      lastSuccessAt: null as number | null,
+      lastCheckedAt: null as number | null,
+      lastErrorCode: "",
+    },
     weather: {
       configured: Boolean(config.amapKey),
       source: config.amapKey ? "高德天气" : "",
@@ -332,7 +339,7 @@ export function createServer(
     path: string,
     params: Record<string, string>,
     signal: AbortSignal,
-    service: "places" | "weather" = "places",
+    service: "places" | "geocode" | "weather" = "places",
   ) => {
     if (!config.amapKey)
       throw new UpstreamError("NOT_CONFIGURED", 503, "地点与天气服务尚未配置");
@@ -354,7 +361,6 @@ export function createServer(
               : infocode === "10021"
                 ? "AMAP_RATE_LIMITED"
                 : "AMAP_PROVIDER_ERROR";
-        markProviderFailure(service, code);
         throw new UpstreamError(
           code,
           infocode === "10021" ? 429 : 502,
@@ -362,10 +368,12 @@ export function createServer(
           infocode,
         );
       }
-      markProviderSuccess(service);
       return data;
     } catch (error) {
-      if (error instanceof UpstreamError) throw error;
+      if (error instanceof UpstreamError) {
+        markProviderFailure(service, error.code);
+        throw error;
+      }
       markProviderFailure(service, "AMAP_NETWORK_ERROR");
       throw new UpstreamError(
         "AMAP_UNAVAILABLE",
@@ -419,6 +427,7 @@ export function createServer(
           lastErrorCode: staticAI?.lastError || providerStatus.ai.lastErrorCode,
         },
         places: providerStatus.places,
+        geocode: providerStatus.geocode,
         weather: providerStatus.weather,
         map: providerStatus.map,
       },
@@ -587,7 +596,9 @@ export function createServer(
         params,
         signal,
       );
-      return providerData(z.array(poiRaw), data.pois).map(normalizePoi);
+      const places = providerData(z.array(poiRaw), data.pois).map(normalizePoi);
+      if (places.length) markProviderSuccess("places");
+      return places;
     }),
   );
   app.get(
@@ -603,7 +614,9 @@ export function createServer(
       );
       const items = providerData(z.array(poiRaw), data.pois);
       if (!items[0]) throw new UpstreamError("NOT_FOUND", 404, "未找到此地点");
-      return normalizePoi(items[0]);
+      const place = normalizePoi(items[0]);
+      markProviderSuccess("places");
+      return place;
     }),
   );
   app.get(
@@ -615,8 +628,8 @@ export function createServer(
           city: z.string().max(100).default(""),
         })
         .parse(req.query);
-      const data = await amap("/v3/geocode/geo", q, signal);
-      return providerData(
+      const data = await amap("/v3/geocode/geo", q, signal, "geocode");
+      const places = providerData(
         z.array(
           z.object({
             formatted_address: z.string(),
@@ -635,6 +648,8 @@ export function createServer(
           type: "地址",
         }),
       );
+      if (places.length) markProviderSuccess("geocode");
+      return places;
     }),
   );
   app.get(
@@ -650,6 +665,7 @@ export function createServer(
         "/v3/geocode/regeo",
         { location: `${q.longitude},${q.latitude}`, extensions: "base" },
         signal,
+        "geocode",
       );
       const result = providerData(
         z.object({
@@ -661,6 +677,7 @@ export function createServer(
         }),
         data.regeocode,
       );
+      if (result.formatted_address) markProviderSuccess("geocode");
       return {
         city:
           typeof result.addressComponent.city === "string"

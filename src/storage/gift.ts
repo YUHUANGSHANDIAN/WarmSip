@@ -25,6 +25,11 @@ export async function saveGift(
       const source = await recommendations.get(gift.id);
       if (!source || source.deletedAt !== null)
         throw new Error("推荐已移入回收站，请重新选礼");
+      const previous = await orders.where("profileId").equals(source.profileId)
+        .filter((order) =>
+          order.deletedAt === null && order.source === "gift" && order.recommendationId === source.id,
+        ).first();
+      if (previous) return previous;
       const entity = newEntity();
       let place;
       if (destination) {

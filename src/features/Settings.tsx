@@ -1,5 +1,5 @@
 import { VERSION } from "../domain";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
@@ -16,7 +16,6 @@ import {
   History,
   LockKeyhole,
   Plug,
-  Check,
   ExternalLink,
 } from "lucide-react";
 import { type Table } from "dexie";
@@ -43,7 +42,7 @@ import {
 import {
   readBackup,
   exportBackup,
-  importBackup,
+  confirmBackupImport,
   previewBackup,
   tables,
   type ImportBundle,
@@ -51,7 +50,7 @@ import {
 import { platform } from "../platform";
 import { services, setAccessToken, validateServiceUrl } from "../services/api";
 import { localDate } from "../services/time";
-import { type Settings, type Capabilities } from "../domain";
+import { type Settings, type Capabilities, type ProviderCapabilityStatus } from "../domain";
 import { AISettings } from "./AISettings";
 const tableLabels: Record<RecordTable, string> = {
   profiles: "收礼人档案",
@@ -61,14 +60,26 @@ const tableLabels: Record<RecordTable, string> = {
   orders: "心意清单",
   capsules: "时间胶囊",
 };
+function capabilityLabel(detail?: ProviderCapabilityStatus) {
+  if (!detail) return "当前服务未报告此项状态";
+  if (!detail.configured) return "未配置";
+  if (detail.lastErrorCode) return `最近调用失败 · ${detail.lastErrorCode}`;
+  if (detail.lastSuccessAt)
+    return `服务报告最近调用成功 · ${new Date(detail.lastSuccessAt).toLocaleString("zh-CN")}`;
+  return "已配置，待实际调用验证";
+}
 export function SettingsPage() {
   const settings = useSettings();
   const [form, setForm] = useState<Settings>(settings);
   const [token, setToken] = useState("");
-  const [capabilities, setCapabilities] = useState<Capabilities>();
+  const [checked, setChecked] = useState<{ url: string; capabilities: Capabilities }>();
+  const capabilities = checked?.url === settings.serviceUrl ? checked?.capabilities : undefined;
+  const probe = useRef<AbortController | null>(null);
+  const [checkStatus, setCheckStatus] = useState<"idle" | "checking" | "connected" | "failed" | "offline" | "cancelled">("idle");
   const [pendingImport, setPendingImport] = useState<{
     bundle: ImportBundle;
     preview: Awaited<ReturnType<typeof previewBackup>>;
+    refreshed?: boolean;
   }>();
   const bundle = pendingImport?.bundle;
   const [confirmExport, setConfirmExport] = useState(false);
@@ -81,7 +92,7 @@ export function SettingsPage() {
   const { busy, run } = useAction();
   const notice = useNotice();
   const [storage, setStorage] = useState("");
-  const [connecting, setConnecting] = useState(false);
+  const connecting = checkStatus === "checking";
   const deleted = useLiveQuery(
     async () => {
       const result: { table: RecordTable; id: string; title: string }[] = [];
@@ -102,6 +113,7 @@ export function SettingsPage() {
     [],
   );
   useEffect(() => setForm(settings), [settings]);
+  useEffect(() => () => probe.current?.abort(), []);
   useEffect(() => {
     void navigator.storage
       ?.estimate?.()
@@ -118,7 +130,31 @@ export function SettingsPage() {
     setAccessToken(token, serviceUrl);
     if (announce)
       notice({ text: "设置已保存；服务访问令牌仅在本次会话内使用" });
+    return serviceUrl;
   };
+  const checkService = () => run(async () => {
+    const controller = new AbortController();
+    probe.current = controller;
+    setChecked(undefined);
+    setCheckStatus("checking");
+    try {
+      const url = await save(false);
+      controller.signal.throwIfAborted();
+      const next = await services.checkConnection(controller.signal, url);
+      controller.signal.throwIfAborted();
+      setChecked({ url, capabilities: next });
+      setCheckStatus("connected");
+    } catch (error) {
+      if (controller.signal.aborted) {
+        setCheckStatus("cancelled");
+        return;
+      }
+      setCheckStatus(navigator.onLine ? "failed" : "offline");
+      throw error;
+    } finally {
+      probe.current = null;
+    }
+  });
   return (
     <>
       <PageTitle
@@ -152,7 +188,7 @@ export function SettingsPage() {
       <Form
         className="settings-card"
         onSubmit={() => {
-          void run(save);
+          void run(async () => { await save(); });
         }}
       >
         <div className="section-heading">
@@ -303,7 +339,8 @@ export function SettingsPage() {
             disabled={connecting}
             placeholder="https://your-service.example.com"
             onChange={(e) => {
-              setCapabilities(undefined);
+              setChecked(undefined);
+              setCheckStatus("idle");
               setToken("");
               setForm((f) => ({ ...f, serviceUrl: e.target.value }));
             }}
@@ -318,7 +355,11 @@ export function SettingsPage() {
             autoComplete="off"
             value={token}
             disabled={connecting}
-            onChange={(e) => { setCapabilities(undefined); setToken(e.target.value); }}
+            onChange={(e) => {
+              setChecked(undefined);
+              setCheckStatus("idle");
+              setToken(e.target.value);
+            }}
           />
         </Field>
         <div className="form-actions">
@@ -327,29 +368,25 @@ export function SettingsPage() {
             type="button"
             className="button secondary"
             disabled={busy || connecting}
-            onClick={() => {
-              void run(async () => {
-                setCapabilities(undefined);
-                setConnecting(true);
-                try {
-                  await save(false);
-                  const next = await services.checkConnection();
-                  setCapabilities(next);
-                  notice({
-                    text:
-                      next.ai || next.places || next.weather || next.map
-                        ? "已连接服务，能力状态如下"
-                        : "基础服务已连接；外部能力尚未配置",
-                  });
-                } finally {
-                  setConnecting(false);
-                }
-              });
-            }}
+            onClick={() => void checkService()}
           >
-            {connecting ? "正在唤醒免费服务…" : "保存并检查连接"}
+            {connecting ? "正在检查服务…" : "保存并检查连接"}
           </button>
+          {connecting && (
+            <button type="button" className="button ghost" onClick={() => probe.current?.abort()}>
+              取消连接检查
+            </button>
+          )}
         </div>
+        <p role="status" className="small-note">
+          {connecting ? "正在检查基础服务和能力配置"
+            : capabilities ? "基础服务可访问，已读取能力状态"
+            : !form.serviceUrl.trim() ? "在线服务未配置，本地功能可用"
+            : checkStatus === "failed" ? "连接失败，可检查配置后重试"
+            : checkStatus === "offline" ? "设备离线，本地功能仍可使用"
+            : checkStatus === "cancelled" ? "已取消连接检查"
+            : "已填写服务地址，待检查连接"}
+        </p>
         <p className="small-note">
           Render Free 实例休眠后，首次连接可能需要约一分钟唤醒；最多等待 90 秒。
         </p>
@@ -357,35 +394,25 @@ export function SettingsPage() {
           <div className="capabilities">
             {[
               {
-                name: "DeepSeek AI",
-                ready: capabilities.ai,
+                name: "DeepSeek（服务端环境）",
                 detail: capabilities.details.ai,
               },
               {
-                name: "高德地点",
-                ready: capabilities.places,
+                name: "高德地点搜索",
                 detail: capabilities.details.places,
               },
+              { name: "高德地理编码", detail: capabilities.details.geocode },
               {
                 name: "高德天气",
-                ready: capabilities.weather,
                 detail: capabilities.details.weather,
               },
               {
                 name: "交互底图",
-                ready: capabilities.map,
                 detail: capabilities.details.map,
               },
             ].map((c) => (
-              <Badge key={c.name} tone={c.ready ? "sage" : "neutral"}>
-                {c.ready && <Check size={12} />} {c.name}：
-                {c.detail.lastSuccessAt
-                  ? `最近调用成功 · ${new Date(c.detail.lastSuccessAt).toLocaleString("zh-CN")}`
-                  : c.ready
-                    ? "已配置，待本次真实调用验证"
-                    : c.detail.lastErrorCode
-                      ? `未通过 · ${c.detail.lastErrorCode}`
-                      : "尚未配置"}
+              <Badge key={c.name} tone={c.detail?.lastSuccessAt && !c.detail.lastErrorCode ? "sage" : "neutral"}>
+                {c.name}：{capabilityLabel(c.detail)}
               </Badge>
             ))}
           </div>
@@ -560,6 +587,9 @@ export function SettingsPage() {
             </div>
           </div>
           <p role="status">
+            {pendingImport.refreshed && (
+              <>本机相关记录在预览后发生变化，尚未导入。请检查新预览并重新确认。<br /></>
+            )}
             预计新增 {pendingImport.preview.imported} 条，其中冲突副本{" "}
             {pendingImport.preview.conflicts} 条。跳过重复{" "}
             {pendingImport.preview.duplicates} 条。
@@ -573,7 +603,12 @@ export function SettingsPage() {
             disabled={busy}
             onClick={() => {
               void run(async () => {
-                const result = await importBackup(bundle);
+                const outcome = await confirmBackupImport(bundle, pendingImport.preview);
+                if (outcome.status === "stale") {
+                  setPendingImport({ bundle, preview: outcome.preview, refreshed: true });
+                  return;
+                }
+                const result = outcome.summary;
                 setPendingImport(undefined);
                 notice({
                   text: `已导入 ${result.imported} 条，跳过 ${result.duplicates} 条重复，保留 ${result.conflicts} 条冲突副本`,

@@ -273,6 +273,7 @@ export interface Capabilities {
   details: {
     ai: ProviderCapabilityStatus;
     places: ProviderCapabilityStatus;
+    geocode?: ProviderCapabilityStatus;
     weather: ProviderCapabilityStatus;
     map: ProviderCapabilityStatus;
   };
