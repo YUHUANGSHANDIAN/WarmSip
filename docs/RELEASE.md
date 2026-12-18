@@ -1,10 +1,16 @@
 # 发布流程与证据清单
 
-## v0.3.0-beta.2 源码候选
+## v0.3.0-beta.3 源码候选
 
 候选检查以修复 PR 最新提交对应的 CI 和 [验收记录](VALIDATION.md) 为准。正式发布流程先核对主线提交和标签，再构建同源资产、检查内容与下载哈希，最后独立确认公开状态。
 
 发布矩阵为 Windows x64 NSIS、Linux x64 AppImage/DEB、macOS arm64/x64 DMG、Android debug APK、Web/PWA ZIP 和 Server ZIP。Windows 计划产物无 Authenticode 签名，macOS 为 ad-hoc 签名且未公证，Android 使用 debug 签名。HarmonyOS 缺少本轮 HAP 交付。发布前须记录 Linux GTK 链的 `glib 0.18.5` 残余风险，并由发布评审决定是否交付 Linux 资产。
+
+`verify-release` 使用该作业专属的 `contents: write` 内置令牌读取 Draft。作业执行下载和 SHA-256 校验。候选的真实 Draft 读取须等待获批的标签运行验证。
+
+## v0.3.0-beta.2 历史发布尝试
+
+PR #33 已合并，标签指向 `0ba33ff50ade9e3b002a7859f0a6e60c9c3ae6a5`。八个包已构建，Draft 487320153 的 21 项资产经独立下载回验。自动 `verify-release` 在读取 Draft 时返回 `release not found`，发行未通过自动验收。[发布工作流](https://github.com/YUHUANGSHANDIAN/WarmSip/actions/runs/50211639844)
 
 ## v0.3.0-beta.1 历史发布尝试
 
